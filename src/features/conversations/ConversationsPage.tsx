@@ -22,7 +22,7 @@ export default function ConversationsPage() {
       <ConversationList items={items} activeId={activeId} onOpen={open} />
       {active
         ? <ChatView key={active.id} conversation={active} onSent={refresh} onBack={() => setActiveId(undefined)} />
-        : <section className="chat empty"><img src="/logo.svg" alt="" width={72} /><h2>WApp Client</h2><p>Choisissez une discussion pour commencer.</p></section>}
+        : <section className="chat empty"><img src="/logo.png" alt="" width={72} /><h2>WApp Client</h2><p>Choisissez une discussion pour commencer.</p></section>}
     </main>
   );
 }

@@ -13,7 +13,7 @@ export const sections = [
 export default function Sidebar() {
   return (
     <nav className="sidebar" aria-label="Navigation principale">
-      <img src="/logo.svg" alt="WApp" width={36} height={36} />
+      <img src="/logo.png" alt="WApp" width={36} height={36} />
       {sections.map(({ path, label, icon: Icon }) => (
         <NavLink key={path} to={path} end title={label} aria-label={label}><Icon size={20} /></NavLink>
       ))}
