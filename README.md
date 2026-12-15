@@ -1,23 +1,25 @@
 # WApp Client
 
-Interface de messagerie desktop/web avec une identité visuelle bleu nuit, marine et cyan.
+Client de messagerie web de démonstration en React 18, TypeScript strict et Vite, dans l’identité visuelle bleu nuit, marine et cyan du projet. L’application couvre les conversations, contacts, groupes, médiathèque, sauvegardes, paramètres et le parcours de connexion simulé.
 
 ## Lancer le projet
 
 ```bash
-npm install
-npm run dev
+npm ci
+npm run dev -- --host 0.0.0.0 --port 3000
 ```
 
-Créer une version de production :
+Créer une version de production et exécuter les tests des services :
 
 ```bash
 npm run build
-npm run preview
+npm test
 ```
 
-## À propos des données
+## Mode de démonstration
 
-Les contacts et messages fictifs de démonstration ont été retirés. Le projet affiche un état vide tant qu'une vraie source de contacts et de messages n'est pas connectée.
+Les jeux de données fictifs sont centralisés dans `src/services/demoData.ts`. Les services sous `src/services/` fournissent des adaptateurs locaux et enregistrent les actions modifiables dans le stockage local du navigateur. Aucun compte WhatsApp ni service externe n’est contacté.
 
-Le service actuel est un adaptateur mémoire vide (`src/services/chatService.ts`). Il faudra le relier à la source réelle de l'application (API, SQLite/Tauri ou autre) pour retrouver les contacts, charger l'historique et envoyer des messages. Aucune donnée réelle n'était présente dans l'archive fournie.
+Les messages envoyés sont conservés localement. Une pièce jointe n’enregistre que son nom, son type et sa taille; le fichier n’est ni téléversé ni conservé. Les trois images affichées sont des visuels locaux; les éléments vidéo, audio, documents, sauvegardes et le code QR qui n’ont pas de source réelle sont signalés comme exemples d’interface ou simulations. Aucune archive n’est exportée ou restaurée.
+
+Aucune intégration Baileys ni backend Node.js/WhatsApp n’est incluse. Les contrats de services permettent de remplacer le mode local plus tard sans présenter les simulations actuelles comme des échanges réels.
