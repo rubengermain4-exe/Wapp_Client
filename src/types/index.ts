@@ -3,7 +3,6 @@ export interface Message { id: string; conversationId: string; text: string; sen
 export type ConversationSummary = Conversation & { last?: Message };
 
 export type MediaKind = 'image' | 'video' | 'document' | 'audio';
-export type ConnectionStatus = 'disconnected' | 'waiting' | 'connected';
 export interface Attachment { name: string; mimeType: string; size: number }
 export interface Conversation { contactId?: string; groupId?: string; about?: string }
 export interface Message { attachment?: Attachment }
@@ -18,4 +17,3 @@ export interface UserSettings {
   privacy: { lastSeen: 'everyone' | 'contacts' | 'nobody'; photo: 'everyone' | 'contacts' | 'nobody'; readReceipts: boolean };
   preferences: { language: 'fr' | 'en'; enterToSend: boolean; compactMode: boolean };
 }
-export interface DemoConnection { status: ConnectionStatus; updatedAt: number }

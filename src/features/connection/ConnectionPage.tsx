@@ -1,25 +1,42 @@
-import { useState } from 'react';
-import { Check, CircleAlert, KeyRound, QrCode, RotateCcw, ShieldCheck, Smartphone, Wifi, X } from 'lucide-react';
+import { Check, CircleAlert, KeyRound, LoaderCircle, QrCode, ShieldCheck, Smartphone, Wifi, X } from 'lucide-react';
 import PageHeading from '../../components/PageHeading';
-import { demoService } from '../../services';
-import type { ConnectionStatus } from '../../types';
+import { connectionClient, useConnectionSnapshot, type ConnectionStatus } from '../../services/connectionClient';
 
 export default function ConnectionPage() {
-  const [status, setStatus] = useState<ConnectionStatus>(demoService.getConnection().status);
-  const [updatedAt, setUpdatedAt] = useState(demoService.getConnection().updatedAt);
-  function change(next: ConnectionStatus) { demoService.setConnection(next); setStatus(next); setUpdatedAt(Date.now()); }
+  const connection = useConnectionSnapshot();
+  const { status } = connection;
+  const title = statusLabel(status);
+  const secondsLeft = connection.qrExpiresAt ? Math.max(0, Math.ceil((connection.qrExpiresAt - Date.now()) / 1000)) : 0;
   return <main className="section-page connection-page">
-    <PageHeading eyebrow="ÉTAT DE LA SESSION" title="Connexion" description="Prévisualisez le parcours de connexion sans contacter WhatsApp ni lire un vrai code QR." icon={QrCode} action={<span className={`connection-state-pill state-${status}`}><i/>{statusLabel(status)}</span>}/>
-    <div className="connection-layout"><section className="connection-card"><div className="connection-card-heading"><span className="connection-heading-icon"><Smartphone size={19}/></span><span><strong>Associer un appareil</strong><small>Parcours entièrement simulé</small></span></div><div className="qr-stage">{status === 'waiting' ? <><DemoQr/><span className="qr-caption">CODE VISUEL FICTIF · NON SCANNABLE</span><span className="qr-timer">Simulation en attente — action manuelle</span></> : status === 'connected' ? <div className="connected-illustration"><span><Check size={37}/></span><strong>Session de démonstration active</strong><small>Aucun appareil réel n’a été associé.</small></div> : <div className="qr-placeholder"><span><QrCode size={44}/></span><strong>Prêt pour la démo</strong><small>Générez un visuel QR fictif pour illustrer cet écran.</small></div>}</div><div className="connection-actions">{status === 'disconnected' && <button className="primary-button full-button" onClick={() => change('waiting')}><QrCode size={17}/> Afficher un code de démo</button>}{status === 'waiting' && <><button className="primary-button full-button" onClick={() => change('connected')}><Check size={17}/> Simuler la lecture du code</button><button className="secondary-button full-button" onClick={() => change('disconnected')}><X size={16}/> Annuler</button></>}{status === 'connected' && <button className="secondary-button full-button" onClick={() => change('disconnected')}><RotateCcw size={16}/> Simuler la déconnexion</button>}</div></section>
-      <aside className="connection-info"><span className="detail-kicker">À PROPOS DE CET ÉCRAN</span><h2>Une interface prête à brancher.</h2><p>Les boutons changent uniquement l’état local de cette démonstration. Aucun QR de connexion réel n’est généré et aucune session WhatsApp n’est ouverte.</p><div className="connection-info-row"><span><ShieldCheck size={17}/></span><div><strong>Pas de compte connecté</strong><small>Aucun échange avec les serveurs WhatsApp.</small></div></div><div className="connection-info-row"><span><KeyRound size={17}/></span><div><strong>Pas de secrets conservés</strong><small>Aucun jeton ou identifiant externe demandé.</small></div></div><div className="connection-info-row"><span><Wifi size={17}/></span><div><strong>Adaptateur remplaçable</strong><small>Un futur service pourra gérer la connexion séparément.</small></div></div><div className="connection-updated"><CircleAlert size={14}/> État local modifié le {new Date(updatedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</div></aside></div>
-    <div className="connection-steps"><div className={status !== 'disconnected' ? 'step-done' : ''}><i>1</i><span><strong>Écran de préparation</strong><small>Affiché localement</small></span></div><div className={status === 'waiting' || status === 'connected' ? 'step-done' : ''}><i>2</i><span><strong>Visuel QR fictif</strong><small>Non scannable</small></span></div><div className={status === 'connected' ? 'step-done' : ''}><i>3</i><span><strong>État connecté simulé</strong><small>Sans liaison externe</small></span></div></div>
+    <PageHeading eyebrow="SESSION WHATSAPP LOCALE" title="Connexion" description="Association réelle via Baileys, uniquement depuis le frontend local." icon={QrCode} action={<span className={`connection-state-pill state-${status}`}><i/>{title}</span>}/>
+    <div className="connection-layout"><section className="connection-card"><div className="connection-card-heading"><span className="connection-heading-icon"><Smartphone size={19}/></span><span><strong>Associer un appareil</strong><small>{connection.backendAvailable ? 'Backend local détecté' : 'Connexion strictement locale'}</small></span></div>
+      <div className="qr-stage">
+        {status === 'connected' ? <div className="connected-illustration"><span><Check size={37}/></span><strong>WhatsApp connecté</strong><small>État confirmé par la session Baileys locale.</small></div>
+          : connection.qrDataUrl ? <div className="real-qr-wrap"><img className="real-qr-image" src={connection.qrDataUrl} alt="QR temporaire de liaison WhatsApp"/><span className="qr-caption">QR WHATSAPP TEMPORAIRE</span><span className="qr-timer">Scannez dans WhatsApp · renouvellement automatique{secondsLeft ? ` · ${secondsLeft}s` : ''}</span></div>
+            : status === 'connecting' ? <div className="qr-placeholder"><span><LoaderCircle size={36} className="connection-spinner"/></span><strong>Connexion en cours</strong><small>Baileys attend le code QR ou rétablit la liaison.</small></div>
+              : status === 'disconnecting' ? <div className="qr-placeholder"><span><LoaderCircle size={36} className="connection-spinner"/></span><strong>Déconnexion…</strong><small>Fermeture de la session locale.</small></div>
+                : <div className="qr-placeholder"><span><QrCode size={44}/></span><strong>{connection.backendAvailable ? 'Prêt à associer' : 'Backend local indisponible'}</strong><small>{connection.backendAvailable ? 'Le QR réel sera fourni par WhatsApp Web via Baileys.' : 'Lancez le backend et le frontend sur cet ordinateur.'}</small></div>}
+      </div>
+      <div className="connection-actions">
+        {status === 'disconnected' && connection.backendAvailable && <button className="primary-button full-button" onClick={() => connectionClient.start()}><QrCode size={17}/> Connecter WhatsApp</button>}
+        {status === 'connected' && <button className="secondary-button full-button" onClick={() => connectionClient.logout()}><X size={16}/> Déconnecter cet appareil</button>}
+        {!connection.backendAvailable && <div className="backend-command"><strong>À exécuter localement</strong><code>cd backend &amp;&amp; npm ci &amp;&amp; npm run dev</code><small>Puis ouvrez le frontend sur http://127.0.0.1:3000.</small></div>}
+        {connection.error && <div className="connection-error" role="status"><CircleAlert size={15}/><span>{connection.error}</span></div>}
+      </div>
+    </section>
+    <aside className="connection-info"><span className="detail-kicker">CONNEXION LOCALE</span><h2>Votre session reste sur cet appareil.</h2><p>Baileys échange avec WhatsApp Web depuis le backend Node local. Le Preview hébergé ne reçoit ni accès au serveur local ni QR de liaison.</p>
+      <div className="connection-info-row"><span><ShieldCheck size={17}/></span><div><strong>Backend loopback uniquement</strong><small>Écoute sur 127.0.0.1; origines localhost/Tauri autorisées.</small></div></div>
+      <div className="connection-info-row"><span><KeyRound size={17}/></span><div><strong>Identifiants isolés du frontend</strong><small>Fichiers auth sous le profil utilisateur; aucune clé dans localStorage.</small></div></div>
+      <div className="connection-info-row"><span><Wifi size={17}/></span><div><strong>Reconnexion contrôlée</strong><small>Nouvelle tentative progressive après une coupure non volontaire.</small></div></div>
+      <div className="connection-updated"><CircleAlert size={14}/> Aucun message, contact ou média réel n’est encore synchronisé.</div>
+    </aside></div>
+    <div className="connection-steps"><div className={connection.backendAvailable ? 'step-done' : ''}><i>1</i><span><strong>Backend local</strong><small>{connection.backendAvailable ? 'Disponible' : 'À démarrer'}</small></span></div><div className={connection.qrDataUrl || status === 'connected' ? 'step-done' : ''}><i>2</i><span><strong>QR temporaire</strong><small>{connection.qrDataUrl ? 'À scanner dans WhatsApp' : 'Généré pendant l’association'}</small></span></div><div className={status === 'connected' ? 'step-done' : ''}><i>3</i><span><strong>Session WhatsApp</strong><small>{status === 'connected' ? 'Connectée' : 'En attente de liaison'}</small></span></div></div>
   </main>;
 }
 
-function statusLabel(status: ConnectionStatus) { return status === 'connected' ? 'Connecté · démo' : status === 'waiting' ? 'En attente · démo' : 'Déconnecté'; }
-function DemoQr() {
-  const size = 25;
-  function finder(x: number, y: number, left: number, top: number) { const dx = x - left; const dy = y - top; if (dx < 0 || dy < 0 || dx > 6 || dy > 6) return undefined; return dx === 0 || dy === 0 || dx === 6 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4); }
-  const cells = Array.from({ length: size * size }, (_, index) => { const x = index % size; const y = Math.floor(index / size); const fixed = finder(x, y, 0, 0) ?? finder(x, y, size - 7, 0) ?? finder(x, y, 0, size - 7); return fixed ?? ((x * 11 + y * 7 + x * y * 3 + (x % 4) * 9) % 7 < 3); });
-  return <div className="qr-demo-grid" role="img" aria-label="Motif QR fictif non scannable de démonstration">{cells.map((on, index) => <i key={index} className={on ? 'qr-on' : ''}/>)}</div>;
+function statusLabel(status: ConnectionStatus) {
+  if (status === 'connected') return 'Connecté';
+  if (status === 'connecting') return 'Connexion en cours';
+  if (status === 'disconnecting') return 'Déconnexion';
+  return 'Déconnecté';
 }

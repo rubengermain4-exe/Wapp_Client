@@ -1,6 +1,6 @@
-import type { BackupRecord, Contact, DemoConnection, Group, MediaItem, UserSettings } from '../types';
+import type { BackupRecord, Contact, Group, MediaItem, UserSettings } from '../types';
 import { demoContacts, demoGroups, demoMedia, defaultSettings } from './demoData';
-import { demoStore, saveSettings, setDemoConnection } from './demoStore';
+import { demoStore, saveSettings } from './demoStore';
 
 const copy = <T,>(value: T): T => structuredClone(value);
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `demo-${Date.now()}`;
@@ -18,6 +18,4 @@ export const demoService = {
   },
   getSettings(): UserSettings { return copy(demoStore.state.settings ?? defaultSettings); },
   updateSettings(settings: UserSettings) { saveSettings(copy(settings)); },
-  getConnection(): DemoConnection { return copy(demoStore.state.connection); },
-  setConnection(status: DemoConnection['status']) { setDemoConnection(status); },
 };
