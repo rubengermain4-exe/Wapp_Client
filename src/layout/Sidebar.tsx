@@ -15,6 +15,6 @@ export default function Sidebar() {
     <NavLink className="brand-mark" to="/" aria-label="WApp Client — accueil"><img src="/logo.png" alt="" width={42} height={42}/></NavLink>
     <span className="sidebar-rule"/>
     <div className="sidebar-links">{sections.map(({ path, label, icon: Icon }) => <NavLink key={path} to={path} end={path === '/'} title={label} aria-label={label}><Icon size={19}/><span>{label}</span></NavLink>)}</div>
-    <div className="sidebar-bottom"><span className="sidebar-version">LOCAL DEMO</span><span className="sidebar-help" title="Aucune connexion externe au mode de démonstration" aria-label="Mode de démonstration">i</span></div>
+    <div className="sidebar-bottom"><span className="sidebar-version">LOCAL</span><span className="sidebar-help" title="Messages, contacts et médias non synchronisés" aria-label="Données métier en attente de synchronisation">i</span></div>
   </nav>;
 }

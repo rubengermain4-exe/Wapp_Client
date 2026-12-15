@@ -5,10 +5,10 @@ import { connectionClient, useConnectionSnapshot, type ConnectionStatus } from '
 export default function ConnectionPage() {
   const connection = useConnectionSnapshot();
   const { status } = connection;
-  const title = statusLabel(status);
+  const title = connection.backendAvailable ? statusLabel(status) : 'Backend local indisponible';
   const secondsLeft = connection.qrExpiresAt ? Math.max(0, Math.ceil((connection.qrExpiresAt - Date.now()) / 1000)) : 0;
   return <main className="section-page connection-page">
-    <PageHeading eyebrow="SESSION WHATSAPP LOCALE" title="Connexion" description="Association réelle via Baileys, uniquement depuis le frontend local." icon={QrCode} action={<span className={`connection-state-pill state-${status}`}><i/>{title}</span>}/>
+    <PageHeading eyebrow="SESSION WHATSAPP LOCALE" title="Connexion" description="Association réelle via Baileys, uniquement depuis le frontend local." icon={QrCode} action={<span className={`connection-state-pill state-${connection.backendAvailable ? status : 'unavailable'}`}><i/>{title}</span>}/>
     <div className="connection-layout"><section className="connection-card"><div className="connection-card-heading"><span className="connection-heading-icon"><Smartphone size={19}/></span><span><strong>Associer un appareil</strong><small>{connection.backendAvailable ? 'Backend local détecté' : 'Connexion strictement locale'}</small></span></div>
       <div className="qr-stage">
         {status === 'connected' ? <div className="connected-illustration"><span><Check size={37}/></span><strong>WhatsApp connecté</strong><small>État confirmé par la session Baileys locale.</small></div>
@@ -30,7 +30,7 @@ export default function ConnectionPage() {
       <div className="connection-info-row"><span><Wifi size={17}/></span><div><strong>Reconnexion contrôlée</strong><small>Nouvelle tentative progressive après une coupure non volontaire.</small></div></div>
       <div className="connection-updated"><CircleAlert size={14}/> Aucun message, contact ou média réel n’est encore synchronisé.</div>
     </aside></div>
-    <div className="connection-steps"><div className={connection.backendAvailable ? 'step-done' : ''}><i>1</i><span><strong>Backend local</strong><small>{connection.backendAvailable ? 'Disponible' : 'À démarrer'}</small></span></div><div className={connection.qrDataUrl || status === 'connected' ? 'step-done' : ''}><i>2</i><span><strong>QR temporaire</strong><small>{connection.qrDataUrl ? 'À scanner dans WhatsApp' : 'Généré pendant l’association'}</small></span></div><div className={status === 'connected' ? 'step-done' : ''}><i>3</i><span><strong>Session WhatsApp</strong><small>{status === 'connected' ? 'Connectée' : 'En attente de liaison'}</small></span></div></div>
+    <div className="connection-steps"><div className={connection.backendAvailable ? 'step-done' : ''}><i>1</i><span><strong>Backend local</strong><small>{connection.backendAvailable ? 'Disponible' : 'À démarrer'}</small></span></div><div className={connection.qrDataUrl || status === 'connected' ? 'step-done' : ''}><i>2</i><span><strong>QR temporaire</strong><small>{connection.qrDataUrl ? 'À scanner dans WhatsApp' : connection.backendAvailable ? 'Généré pendant l’association' : 'Backend local indisponible'}</small></span></div><div className={status === 'connected' ? 'step-done' : ''}><i>3</i><span><strong>Session WhatsApp</strong><small>{status === 'connected' ? 'Connectée' : 'En attente de liaison'}</small></span></div></div>
   </main>;
 }
 

@@ -1,6 +1,8 @@
 # WApp Client
 
-Client local de messagerie avec interface React 18, TypeScript et Vite. Les conversations, contacts, groupes, médias, sauvegardes et paramètres restent des données de démonstration. L’étape 2 ajoute une connexion locale réelle par Baileys; elle ne synchronise pas encore les messages, contacts ou médias WhatsApp.
+Application locale responsive en React 18, TypeScript et Vite. Le design et les écrans Conversations, Contacts, Groupes, Médiathèque, Sauvegardes et Paramètres sont conservés, mais aucun contenu WhatsApp fictif n’est préchargé. Les messages, contacts, groupes, médias et sauvegardes restent indisponibles tant qu’une intégration correspondante n’existe pas.
+
+La liaison locale Baileys/Socket.IO déjà présente fournit un QR réel, des états de session réels, une session persistante côté backend et la déconnexion. Elle ne synchronise pas les messages, contacts, groupes ou médias.
 
 ## Démarrer en local
 
@@ -17,12 +19,14 @@ npm ci
 npm run dev
 ```
 
-Ouvrir `http://127.0.0.1:3000`, puis **Connexion → Connecter WhatsApp**. Le scan s’effectue dans WhatsApp → Appareils connectés → Lier un appareil. Après la première association, le backend restaure la session locale. Le Preview hébergé n’accède volontairement pas au backend local et ne peut pas afficher un QR de compte.
+Ouvrir `http://127.0.0.1:3000`, puis **Connexion → Connecter WhatsApp**. Le scan s’effectue dans WhatsApp → Appareils connectés → Lier un appareil. Après la première association, le backend restaure la session locale. Le Preview hébergé ne peut pas accéder au backend local et ne peut pas afficher le QR du compte.
 
 Build/tests frontend : `npm run build` et `npm test`. Build/typecheck backend : `cd backend && npm run build` ou `npm run check`.
 
 ## Données et limites
 
-La session Baileys est conservée sous le profil utilisateur du système d’exploitation, jamais dans le navigateur. L’interface reçoit seulement l’état de connexion et le QR temporaire en mémoire. Les autres écrans conservent leurs données de démonstration; aucun échange réel n’est encore importé ou envoyé.
+La session Baileys est conservée sous le profil utilisateur du système d’exploitation, jamais dans le navigateur. L’interface reçoit seulement l’état de connexion et le QR temporaire en mémoire. Les états des sections métier restent explicitement non synchronisés; un état de connexion WhatsApp ne signifie pas que des messages ont été chargés.
 
-Baileys est un projet non officiel qui utilise le protocole WhatsApp Web et n’est pas affilié à WhatsApp/Meta. Son utilisation dépend des conditions applicables au compte. Consulter [les instructions du backend local](backend/README.md), [l’architecture](architecture.md), [les exigences](requirements.md) et les [sources des visuels](MEDIA_SOURCES.md).
+Le nom d’affichage, le thème et la densité sont des préférences d’interface conservées localement. Les anciens messages, contacts, médias et historiques fictifs du magasin navigateur antérieur sont supprimés au prochain chargement; seuls le thème et le mode compact peuvent être repris.
+
+Baileys est un projet non officiel qui utilise le protocole WhatsApp Web et n’est pas affilié à WhatsApp/Meta. Son utilisation dépend des conditions applicables au compte. Consulter [les instructions du backend local](backend/README.md), [l’architecture](architecture.md) et les [exigences](requirements.md).

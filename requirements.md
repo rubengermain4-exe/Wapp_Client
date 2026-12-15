@@ -2,31 +2,29 @@
 
 ## Produit
 
-- Conserver React 18, TypeScript et Vite, ainsi que l’interface existante; faire évoluer le projet par étapes plutôt que le reconstruire.
-- Garder une application responsive en français, dans l’identité visuelle bleu nuit, marine et cyan.
-- Garder les données de démonstration et les adaptateurs métier sous `src/services/`; le frontend ne doit dépendre ni des clés Baileys ni des fichiers de session.
-- Fournir un service Node.js indépendant sous `backend/`, avec Baileys et Socket.IO, préparé pour être lancé comme sidecar local sous Tauri 2.
+- Conserver React 18, TypeScript, Vite et l’interface responsive existante en français, dans l’identité visuelle bleu nuit, marine et cyan.
+- Ne fournir ni conversations, messages, contacts, groupes, médias, sauvegardes, profils ou statuts WhatsApp fictifs.
+- Ne remplacer aucune intégration absente par des mocks ou des réponses simulées. Les écrans non implémentés affichent un état indisponible ou en attente, sans bouton actif qui prétend réaliser l’opération.
+- Conserver le service Node.js indépendant déjà présent sous `backend/`, avec Baileys et Socket.IO. Cette tâche ne doit pas étendre cette intégration aux messages ou aux autres données du compte.
 
 ## Sections et interactions
 
-- Conversations : lister, rechercher et filtrer les discussions de démo, lire l’historique, rédiger/envoyer dans le magasin local, marquer lu/non lu et joindre un fichier en ne conservant que ses métadonnées.
-- Contacts : lister, rechercher, consulter les fiches fictives et démarrer une discussion locale.
-- Groupes : lister, consulter descriptions et membres de démonstration.
-- Médiathèque : filtrer/rechercher images, vidéos, documents et audio; signaler les médias sans fichier source comme exemples non lisibles.
-- Sauvegardes : afficher l’historique démo et ajouter une entrée simulée, sans exporter, téléverser ou restaurer des données.
-- Paramètres : modifier profil, thème, notifications, options de confidentialité et préférences; conserver les réglages navigateur et expliciter leurs limites.
-- Connexion : utiliser les événements réels Baileys `disconnected`, `connecting`, `connected` et `disconnecting`; afficher le QR reçu du backend, lancer/restaurer une session persistante locale et permettre une déconnexion propre. Aucun état connecté ne peut être créé par simulation.
+- Conversations, contacts, groupes, médias et sauvegardes : conserver les écrans et leur design, mais présenter clairement l’absence de source/synchronisation; ne pas afficher de données inventées ni simuler recherche, envoi, réception, lecture, pièce jointe, création, export ou restauration.
+- Paramètres : ne garder actives que les options effectivement appliquées à l’interface (nom d’affichage local, thème et mode compact). Notifications, confidentialité et contrôles liés aux messages sont indisponibles tant qu’ils ne sont pas intégrés.
+- Connexion : refléter uniquement les événements réels du backend Baileys, afficher le QR reçu du backend, restaurer la session locale et permettre une déconnexion réelle. Aucun état connecté ne peut être créé par simulation.
 
 ## Frontière de sécurité et de données
 
-- Socket.IO ne transporte que des états publics de connexion et, pendant l’association, l’image QR éphémère nécessaire au scan. Les identifiants et clés Baileys restent dans le backend.
+- Socket.IO ne transporte que les états publics de connexion et, pendant l’association, l’image QR éphémère nécessaire au scan. Les identifiants et clés Baileys restent dans le backend.
 - La session est écrite sous le profil OS de l’utilisateur, jamais dans `localStorage`, `sessionStorage` ou un bundle frontend. Le QR reste en mémoire et expire rapidement.
 - Le serveur écoute seulement sur `127.0.0.1`; Socket.IO refuse les origines inconnues. Le Preview hébergé ne tente pas d’accéder au service local.
-- Cette étape n’importe, ne lit et n’envoie aucun message, contact, groupe, statut ou média WhatsApp réel. Les autres écrans demeurent en mode démo.
+- Le statut « connecté » décrit la session Baileys uniquement; il ne signifie pas que des messages, contacts, groupes ou médias ont été synchronisés.
+- Les données du magasin de démonstration antérieur doivent être retirées; seuls le thème et le mode compact peuvent être migrés vers le nouveau magasin de préférences.
 - Baileys est non officiel et non affilié à WhatsApp; le projet ne doit pas automatiser l’envoi en masse ni masquer cette dépendance.
 
 ## Qualité
 
 - Typage strict du frontend et du backend, gestion d’erreurs sans logs de QR ni d’identifiants, reconnexion progressive et arrêt propre.
 - Commandes indépendantes et documentées pour frontend et backend; fichiers/session exclus de Git.
-- `npm run build` et `cd backend && npm run build` doivent terminer sans erreurs; `npm test` conserve les tests des services de démonstration.
+- Les tests vérifient les préférences réellement persistées, la suppression de l’ancien état simulé et l’absence de succès annoncés lors d’un échec d’écriture.
+- `npm run build`, `npm test`, `cd backend && npm run build` et `npm run check` doivent terminer sans erreurs.
