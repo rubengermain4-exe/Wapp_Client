@@ -7,6 +7,7 @@ import { authDirectory, prepareAuthDirectory } from './paths.js';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
 interface PublicState { status: ConnectionStatus; error?: string }
+export interface WhatsAppContact { id: string; name: string; phone: string; }
 type WhatsAppSocket = ReturnType<typeof makeWASocket>;
 const QR_LIFETIME_MS = 20_000;
 
@@ -27,6 +28,7 @@ export class WhatsAppSession {
   private retryCount = 0;
   private shouldReconnect = false;
   private startPromise: Promise<void> | undefined;
+  private readonly contacts = new Map<string, WhatsAppContact>();
 
   constructor(private readonly io: Server) {}
 
@@ -45,6 +47,7 @@ export class WhatsAppSession {
   }
   sendSnapshot(client: Socket) {
     client.emit('session:state', this.publicState());
+    client.emit('contacts:snapshot', [...this.contacts.values()]);
     if (this.qrDataUrl && this.qrExpiresAt && this.qrExpiresAt > Date.now()) {
       client.emit('session:qr', { dataUrl: this.qrDataUrl, expiresAt: this.qrExpiresAt });
     }
@@ -81,11 +84,52 @@ export class WhatsAppSession {
     const socket = makeWASocket({ auth: state, markOnlineOnConnect: false, syncFullHistory: false });
     this.socket = socket;
     socket.ev.on('creds.update', saveCreds);
+    socket.ev.on('contacts.upsert', (contacts) => this.upsertContacts(contacts));
+    socket.ev.on('contacts.update', (contacts) => this.updateContacts(contacts));
+    socket.ev.on('messaging-history.set', (history) => {
+      if (Array.isArray(history.contacts)) this.upsertContacts(history.contacts);
+    });
     socket.ev.on('connection.update', (update) => {
       void this.handleConnectionUpdate(socket, update).catch(() => {
         if (this.socket === socket) this.setState('disconnected', 'Erreur pendant la mise à jour de la connexion.');
       });
     });
+  }
+
+  private upsertContacts(items: unknown) {
+    if (!Array.isArray(items)) return;
+    let changed = false;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const raw = item as { id?: unknown; name?: unknown; notify?: unknown; verifiedName?: unknown; } ;
+      if (typeof raw.id !== 'string' || !raw.id || raw.id.endsWith('@g.us') || raw.id === 'status@broadcast') continue;
+      const previous = this.contacts.get(raw.id);
+      const phonePart = raw.id.split('@')[0].split(':')[0];
+      const phone = raw.id.endsWith('@s.whatsapp.net') || raw.id.endsWith('@c.us') ? phonePart : (previous?.phone ?? '');
+      const candidate = [raw.name, raw.notify, raw.verifiedName].find((value) => typeof value === 'string' && value.trim());
+      const name = typeof candidate === 'string' ? candidate.trim() : (previous?.name || phone || 'Contact sans nom');
+      this.contacts.set(raw.id, { id: raw.id, name, phone });
+      changed = true;
+    }
+    if (changed) this.io.emit('contacts:snapshot', [...this.contacts.values()]);
+  }
+
+  private updateContacts(items: unknown) {
+    if (!Array.isArray(items)) return;
+    let changed = false;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const raw = item as { id?: unknown; name?: unknown; notify?: unknown; verifiedName?: unknown; };
+      if (typeof raw.id !== 'string' || !raw.id) continue;
+      const previous = this.contacts.get(raw.id);
+      if (!previous) { this.upsertContacts([raw]); changed = true; continue; }
+      const candidate = [raw.name, raw.notify, raw.verifiedName].find((value) => typeof value === 'string' && value.trim());
+      if (typeof candidate === 'string' && candidate.trim() !== previous.name) {
+        this.contacts.set(raw.id, { ...previous, name: candidate.trim() });
+        changed = true;
+      }
+    }
+    if (changed) this.io.emit('contacts:snapshot', [...this.contacts.values()]);
   }
 
   private async handleConnectionUpdate(socket: WhatsAppSocket, update: BaileysEventMap['connection.update']) {
@@ -163,6 +207,8 @@ export class WhatsAppSession {
       }
     }
     await rm(authDirectory, { recursive: true, force: true });
+    this.contacts.clear();
+    this.io.emit('contacts:snapshot', []);
     this.retryCount = 0;
     this.setState('disconnected', remoteLogoutFailed ? 'Session locale supprimée; vérifiez les appareils associés dans WhatsApp si le réseau était indisponible.' : undefined);
   }

@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { io, type Socket } from 'socket.io-client';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
+export interface WhatsAppContact { id: string; name: string; phone: string; }
+
 export interface ConnectionSnapshot {
   status: ConnectionStatus;
   backendAvailable: boolean;
@@ -18,6 +20,9 @@ const offlineSnapshot: ConnectionSnapshot = {
 let snapshot = offlineSnapshot;
 let socket: Socket | undefined;
 const subscribers = new Set<() => void>();
+let contacts: WhatsAppContact[] = [];
+const contactSubscribers = new Set<() => void>();
+const emitContactsChange = () => contactSubscribers.forEach((subscriber) => subscriber());
 const emitChange = () => subscribers.forEach((subscriber) => subscriber());
 function setSnapshot(next: ConnectionSnapshot) {
   snapshot = next;
@@ -68,6 +73,14 @@ export const connectionClient = {
       });
       socket.on('disconnect', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Connexion au backend local interrompue. Nouvelle tentative automatique…' }));
       socket.on('connect_error', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Backend local indisponible. Démarrez-le avec « cd backend && npm ci && npm run dev ». ' }));
+      socket.on('contacts:snapshot', (payload: unknown) => {
+        if (!Array.isArray(payload)) return;
+        contacts = payload.filter((item): item is WhatsAppContact => !!item && typeof item === 'object'
+          && typeof (item as WhatsAppContact).id === 'string'
+          && typeof (item as WhatsAppContact).name === 'string'
+          && typeof (item as WhatsAppContact).phone === 'string');
+        emitContactsChange();
+      });
       socket.on('session:state', (payload: unknown) => {
         if (!payload || typeof payload !== 'object') return;
         const data = payload as { status?: unknown; error?: unknown };
@@ -89,6 +102,11 @@ export const connectionClient = {
     }
     if (!socket.connected) socket.connect();
   },
+  getContactsSnapshot: () => contacts,
+  subscribeContacts(listener: () => void) {
+    contactSubscribers.add(listener);
+    return () => contactSubscribers.delete(listener);
+  },
   start() {
     if (!socket?.connected) {
       setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Le backend local ne répond pas encore.' });
@@ -104,6 +122,12 @@ export const connectionClient = {
     socket.emit('session:logout');
   },
 };
+
+export function useContactsSnapshot() {
+  const state = useSyncExternalStore(connectionClient.subscribeContacts, connectionClient.getContactsSnapshot, connectionClient.getContactsSnapshot);
+  useEffect(() => { connectionClient.connect(); }, []);
+  return state;
+}
 
 export function useConnectionSnapshot() {
   const state = useSyncExternalStore(connectionClient.subscribe, connectionClient.getSnapshot, connectionClient.getSnapshot);
