@@ -28,6 +28,14 @@ const io = new Server(httpServer, {
 const session = new WhatsAppSession(io);
 io.on('connection', (client) => {
   client.on('session:get', () => session.sendSnapshot(client));
+  client.on('chats:get', () => session.sendSnapshot(client));
+  client.on('messages:get', (conversationId: unknown) => { if (typeof conversationId === 'string') session.sendMessages(client, conversationId); });
+  client.on('message:send', async (payload: unknown, acknowledge?: (result: { ok: boolean; error?: string }) => void) => {
+    const data = payload && typeof payload === 'object' ? payload as { conversationId?: unknown; text?: unknown } : {};
+    if (typeof data.conversationId !== 'string' || typeof data.text !== 'string') { acknowledge?.({ ok: false, error: 'Données de message invalides.' }); return; }
+    try { await session.sendText(data.conversationId, data.text); acknowledge?.({ ok: true }); }
+    catch (error) { acknowledge?.({ ok: false, error: error instanceof Error ? error.message : 'Échec de l’envoi du message.' }); }
+  });
   client.on('session:start', () => { void session.start(); });
   client.on('session:logout', () => { void session.logout().catch(() => client.emit('session:error', { message: 'La déconnexion locale a échoué.' })); });
 });
