@@ -33,6 +33,7 @@ export interface Conversation {
   unread: number;
   online?: boolean;
   presence?: 'available' | 'composing' | 'recording' | 'unavailable';
+  avatarUrl?: string;
   about?: string;
 }
 

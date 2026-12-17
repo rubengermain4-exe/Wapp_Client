@@ -7,7 +7,7 @@ import { authDirectory, prepareAuthDirectory } from './paths.js';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
 interface PublicState { status: ConnectionStatus; error?: string }
-export interface WhatsAppContact { id: string; name: string; phone: string; }
+export interface WhatsAppContact { id: string; name: string; phone: string; avatarUrl?: string; }
 export interface WhatsAppReaction { emoji: string; author: string; mine: boolean }
 export interface WhatsAppMessage {
   id: string;
@@ -30,6 +30,7 @@ export interface WhatsAppConversation {
   unread: number;
   timestamp: number;
   presence?: 'available' | 'composing' | 'recording' | 'unavailable';
+  avatarUrl?: string;
   lastMessage?: WhatsAppMessage;
 }
 type WhatsAppSocket = ReturnType<typeof makeWASocket>;
@@ -125,6 +126,7 @@ export class WhatsAppSession {
   private readonly chats = new Map<string, WhatsAppConversation>();
   private readonly messages = new Map<string, Map<string, WhatsAppMessage>>();
   private readonly rawMessages = new Map<string, WAMessage>();
+  private readonly profilePictureRequests = new Set<string>();
 
   constructor(private readonly io: Server) {}
 
@@ -227,6 +229,26 @@ export class WhatsAppSession {
     });
   }
 
+  private async loadProfilePicture(jid: string) {
+    if (!this.socket || this.profilePictureRequests.has(jid) || !validJid(jid)) return;
+    this.profilePictureRequests.add(jid);
+    const socket = this.socket;
+    try {
+      const url = await socket.profilePictureUrl(jid, 'image');
+      if (!url || this.socket !== socket) return;
+      const contact = this.contacts.get(jid);
+      if (contact) this.contacts.set(jid, { ...contact, avatarUrl: url });
+      const chat = this.chats.get(jid);
+      if (chat) this.chats.set(jid, { ...chat, avatarUrl: url });
+      this.io.emit('contacts:snapshot', [...this.contacts.values()]);
+      this.emitChats();
+    } catch {
+      // Le contact peut avoir masqué sa photo ou ne pas en posséder.
+    } finally {
+      this.profilePictureRequests.delete(jid);
+    }
+  }
+
   private upsertContacts(items: unknown) {
     if (!Array.isArray(items)) return;
     let changed = false;
@@ -238,7 +260,8 @@ export class WhatsAppSession {
       const phone = raw.id.endsWith('@s.whatsapp.net') || raw.id.endsWith('@c.us') ? phonePart : (previous?.phone ?? '');
       const candidate = [raw.name, raw.notify, raw.verifiedName].find((value) => typeof value === 'string' && value.trim());
       const name = typeof candidate === 'string' ? candidate.trim() : (previous?.name || phone || 'Contact sans nom');
-      this.contacts.set(raw.id, { id: raw.id, name, phone }); changed = true;
+      this.contacts.set(raw.id, { id: raw.id, name, phone, ...(previous?.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}) });
+      void this.loadProfilePicture(raw.id); changed = true;
     }
     if (changed) { this.io.emit('contacts:snapshot', [...this.contacts.values()]); this.refreshChatNames(); }
   }
@@ -251,6 +274,7 @@ export class WhatsAppSession {
       if (!previous) { this.upsertContacts([raw]); continue; }
       const candidate = [raw.name, raw.notify, raw.verifiedName].find((value) => typeof value === 'string' && value.trim());
       if (typeof candidate === 'string' && candidate.trim() !== previous.name) this.contacts.set(raw.id, { ...previous, name: candidate.trim() });
+      void this.loadProfilePicture(raw.id);
     }
     this.refreshChatNames();
   }
@@ -270,7 +294,8 @@ export class WhatsAppSession {
       const nameCandidate = [raw.name, contact?.name, previous?.name].find((value) => typeof value === 'string' && value.trim());
       const unread = typeof raw.unreadCount === 'number' ? raw.unreadCount : previous?.unread ?? 0;
       const chatTimestamp = raw.conversationTimestamp !== undefined ? timestamp(raw.conversationTimestamp) : previous?.timestamp ?? 0;
-      this.chats.set(raw.id, { id: raw.id, name: typeof nameCandidate === 'string' ? nameCandidate : (isGroup ? 'Groupe WhatsApp' : raw.id.split('@')[0]), isGroup, unread, timestamp: chatTimestamp, ...(previous?.presence ? { presence: previous.presence } : {}), ...(previous?.lastMessage ? { lastMessage: previous.lastMessage } : {}) });
+      this.chats.set(raw.id, { id: raw.id, name: typeof nameCandidate === 'string' ? nameCandidate : (isGroup ? 'Groupe WhatsApp' : raw.id.split('@')[0]), isGroup, unread, timestamp: chatTimestamp, ...(previous?.presence ? { presence: previous.presence } : {}), ...(previous?.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}), ...(previous?.lastMessage ? { lastMessage: previous.lastMessage } : {}) });
+      void this.loadProfilePicture(raw.id);
     }
     this.emitChats();
   }
@@ -467,7 +492,7 @@ export class WhatsAppSession {
       this.qrTimer.unref(); this.setState('connecting'); this.io.emit('session:qr', { dataUrl, expiresAt });
     }
     if (update.connection === 'connecting') this.setState('connecting');
-    if (update.connection === 'open') { this.retryCount = 0; this.error = undefined; this.clearQr(); this.setState('connected'); }
+    if (update.connection === 'open') { this.retryCount = 0; this.error = undefined; this.clearQr(); this.setState('connected'); for (const jid of new Set([...this.contacts.keys(), ...this.chats.keys()])) void this.loadProfilePicture(jid); }
     if (update.connection === 'close') {
       this.socket = undefined; this.clearQr(); const code = disconnectCode(update.lastDisconnect?.error);
       if (code === DisconnectReason.loggedOut) {

@@ -17,7 +17,7 @@ export default function ConversationList({ conversations, selectedId, onSelect, 
     <div className="list-subheading"><span>CONVERSATIONS</span><span className="list-subheading-count">{conversations.length} discussion{conversations.length > 1 ? 's' : ''}</span></div>
     <div className="conversation-items">
       {filtered.map((chat) => <button key={chat.id} type="button" className={`conversation-item ${selectedId === chat.id ? 'selected' : ''}`} onClick={() => onSelect(chat.id)}>
-        <Avatar name={chat.name}/><span className="conversation-item-copy"><strong>{chat.name}</strong><small>{chat.last?.text || (chat.isGroup ? 'Groupe WhatsApp' : 'Aucune prévisualisation')}</small></span>
+        <Avatar name={chat.name} src={chat.avatarUrl}/><span className="conversation-item-copy"><strong>{chat.name}</strong><small>{chat.last?.text || (chat.isGroup ? 'Groupe WhatsApp' : 'Aucune prévisualisation')}</small></span>
         <span className="conversation-item-meta">{chat.last?.sentAt ? time(chat.last.sentAt) : ''}{chat.unread > 0 && <i>{chat.unread}</i>}</span>
       </button>)}
       {!filtered.length && <div className="no-conversations" role="status"><div className="no-conversations-icon"><MessageCircle size={23}/></div><strong>{query ? 'Aucun résultat' : connected ? 'Aucune conversation reçue' : 'WhatsApp déconnecté'}</strong><p>{query ? 'Essayez un autre nom ou numéro.' : connected ? 'Les discussions apparaîtront ici lorsque WhatsApp transmettra leur historique ou de nouveaux messages.' : 'Connectez votre compte WhatsApp pour charger les discussions.'}</p></div>}

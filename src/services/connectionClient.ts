@@ -3,7 +3,7 @@ import { io, type Socket } from 'socket.io-client';
 import type { ConversationSummary, Message } from '../types';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
-export interface WhatsAppContact { id: string; name: string; phone: string; }
+export interface WhatsAppContact { id: string; name: string; phone: string; avatarUrl?: string; }
 
 export interface ConnectionSnapshot {
   status: ConnectionStatus;
