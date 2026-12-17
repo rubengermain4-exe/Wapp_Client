@@ -139,3 +139,8 @@ function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+if (process.env.WAPP_SUPERVISED === '1') {
+  process.stdin.resume();
+  process.stdin.on('end', shutdown);
+  process.stdin.on('close', shutdown);
+}

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type { ConversationSummary, Message } from '../types';
+import { isDesktopRuntime } from './desktopWindow';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
 export interface WhatsAppContact { id: string; name: string; phone: string; avatarUrl?: string; }
@@ -93,7 +94,13 @@ export const connectionClient = {
         if (activeConversationId) { socket?.emit('messages:get', activeConversationId); socket?.emit('presence:subscribe', activeConversationId); }
       });
       socket.on('disconnect', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Connexion au backend local interrompue. Nouvelle tentative automatique…' }));
-      socket.on('connect_error', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Backend local indisponible. Démarrez-le avec « cd backend && npm ci && npm run dev ». ' }));
+      socket.on('connect_error', () => setSnapshot({
+        status: 'disconnected',
+        backendAvailable: false,
+        error: isDesktopRuntime()
+          ? 'Démarrage du service local WhatsApp… Reconnexion automatique.'
+          : 'Backend local indisponible. Démarrez-le avec « cd backend && npm ci && npm run dev ». ',
+      }));
       socket.on('chats:snapshot', (payload: unknown) => {
         if (!Array.isArray(payload)) return;
         conversations = payload.filter((item) => !!item && typeof item === 'object'

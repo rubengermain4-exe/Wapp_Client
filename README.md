@@ -23,6 +23,10 @@ Ouvrir `http://127.0.0.1:3000`, puis **Connexion → Connecter WhatsApp**. Le sc
 
 Build/tests frontend : `npm run build` et `npm test`. Build/typecheck backend : `cd backend && npm run build` ou `npm run check`.
 
+## Version desktop Windows (.exe / NSIS)
+
+L’application desktop Windows x64 (Tauri 2 + sidecar backend autonome + installateur NSIS `setup.exe`) est configurée sous `src-tauri/` et compilée automatiquement sur `windows-latest` via GitHub Actions (`.github/workflows/build-windows.yml`). Consulter [le guide de build, installation et release Windows](docs/windows-build-release.md).
+
 ## Données et limites
 
 La session Baileys est conservée sous le profil utilisateur du système d’exploitation, jamais dans le navigateur. L’interface reçoit l’état et le QR temporaire, ainsi que les entités/message/media explicitement demandés. Les médias transitent localement via Socket.IO; un téléchargement s’appuie sur les données du message conservées en mémoire du backend et peut échouer si ce message n’est plus en cache ou si WhatsApp ne fournit plus le fichier.
