@@ -1,0 +1,152 @@
+name: Build Windows x64 (.exe & NSIS Installer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Optional version override (e.g. 0.1.0)"
+        required: false
+        type: string
+  push:
+    branches:
+      - main
+      - feat/05-windows-exe
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 (Tauri 2 + NSIS + Smoke Tests)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Setup Rust stable (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build artifacts
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Resolve build version
+        id: version
+        run: |
+          $ver = ""
+          if ("${{ inputs.release_version }}" -match '^\d+\.\d+\.\d+$') {
+            $ver = "${{ inputs.release_version }}"
+          } elseif ("${{ github.ref }}" -match '^refs/tags/v(\d+\.\d+\.\d+)$') {
+            $ver = $Matches[1]
+          }
+          if ($ver) {
+            Write-Host "Applying version $ver to tauri.conf.json"
+            $confPath = "src-tauri/tauri.conf.json"
+            $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+            $conf.version = $ver
+            $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding UTF8
+            echo "app_version=$ver" >> $env:GITHUB_OUTPUT
+          } else {
+            $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+            echo "app_version=$($conf.version)" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run frontend unit tests and production build
+        run: |
+          npm test
+          npm run build
+
+      - name: Run backend typecheck and build
+        working-directory: backend
+        run: |
+          npm run check
+          npm run build
+
+      - name: Build Windows x64 backend sidecar executable (Node SEA)
+        working-directory: backend
+        env:
+          WAPP_TARGET_TRIPLE: x86_64-pc-windows-msvc
+        run: npm run build:sidecar
+
+      - name: Smoke-test Windows sidecar executable
+        run: pwsh -File scripts/smoke-test-windows.ps1 -Phase sidecar
+
+      - name: Build Windows x64 Tauri 2 executable and NSIS installer
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Stage flat final release assets (WApp-Setup-x64.exe & WApp-Portable-x64.zip)
+        run: |
+          $releaseDir = "src-tauri\target\x86_64-pc-windows-msvc\release"
+          $nsisDir = Join-Path $releaseDir "bundle\nsis"
+          $portableStage = "dist-windows-portable"
+          $assetsDir = "release-assets"
+
+          Remove-Item -LiteralPath $portableStage, $assetsDir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $portableStage, $assetsDir -Force | Out-Null
+
+          $nsisInstaller = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $nsisInstaller) {
+            throw "NSIS installer not found in $nsisDir"
+          }
+          Copy-Item -LiteralPath $nsisInstaller.FullName -Destination (Join-Path $assetsDir "WApp-Setup-x64.exe")
+
+          Copy-Item -LiteralPath (Join-Path $releaseDir "WApp.exe") -Destination $portableStage
+          Copy-Item -LiteralPath (Join-Path $releaseDir "wapp-backend.exe") -Destination $portableStage
+          Compress-Archive -Path "$portableStage\WApp.exe", "$portableStage\wapp-backend.exe" `
+            -DestinationPath (Join-Path $assetsDir "WApp-Portable-x64.zip") -CompressionLevel Optimal -Force
+
+      - name: Verify final artifact structure and smoke-test extracted portable WApp.exe
+        run: pwsh -File scripts/smoke-test-windows.ps1 -Phase release
+
+      - name: Upload WApp-Setup-x64.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WApp-Setup-x64
+          path: release-assets/WApp-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload WApp-Portable-x64.zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WApp-Portable-x64
+          path: release-assets/WApp-Portable-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/WApp-Setup-x64.exe
+            release-assets/WApp-Portable-x64.zip
