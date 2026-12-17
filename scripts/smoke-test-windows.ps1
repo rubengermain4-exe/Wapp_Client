@@ -150,14 +150,44 @@ if ($Phase -eq "release") {
     $setupExe = Join-Path $assetsDir "WApp-Setup-x64.exe"
     $portableZip = Join-Path $assetsDir "WApp-Portable-x64.zip"
 
-    # 1. Verify release-assets/ contains strictly the two final assets (no subfolders or duplicates)
+    # 1. Verify the exact asset set. Tag releases also contain signed updater files.
     $entries = Get-ChildItem -LiteralPath $assetsDir -Force
     $entryNames = ($entries | Select-Object -ExpandProperty Name | Sort-Object)
-    $expectedAssets = @("WApp-Portable-x64.zip", "WApp-Setup-x64.exe")
+    $hasUpdaterManifest = Test-Path -LiteralPath (Join-Path $assetsDir "latest.json")
+
+    if ($hasUpdaterManifest) {
+        $expectedAssets = @(
+            "WApp-Portable-x64.zip",
+            "WApp-Setup-x64.exe",
+            "WApp-Setup-x64.nsis.zip",
+            "WApp-Setup-x64.nsis.zip.sig",
+            "latest.json"
+        ) | Sort-Object
+    } else {
+        $expectedAssets = @("WApp-Portable-x64.zip", "WApp-Setup-x64.exe") | Sort-Object
+    }
+
     if (($entryNames -join ",") -ne ($expectedAssets -join ",")) {
         throw "Unexpected files in release-assets/: $($entryNames -join ', '). Expected strictly: $($expectedAssets -join ', ')"
     }
-    Write-Host "[OK] release-assets/ contains strictly: $($entryNames -join ', ')"
+    Write-Host "[OK] release-assets/ contains the expected assets: $($entryNames -join ', ')"
+
+    if ($hasUpdaterManifest) {
+        $manifest = Get-Content -LiteralPath (Join-Path $assetsDir "latest.json") -Raw | ConvertFrom-Json
+        $windowsUpdate = $manifest.platforms.'windows-x86_64'
+        $signatureFile = Join-Path $assetsDir "WApp-Setup-x64.nsis.zip.sig"
+
+        if (-not $manifest.version -or -not $windowsUpdate.signature -or -not $windowsUpdate.url) {
+            throw "latest.json is missing version, Windows signature, or update URL."
+        }
+        if (-not (Test-Path -LiteralPath $signatureFile)) {
+            throw "Signed NSIS updater signature asset is missing."
+        }
+        if ($windowsUpdate.url -notmatch 'WApp-Setup-x64\.nsis\.zip$') {
+            throw "latest.json does not point to the NSIS updater archive: $($windowsUpdate.url)"
+        }
+        Write-Host "[OK] latest.json contains a signed windows-x86_64 updater archive."
+    }
 
     Assert-PeExecutable -FilePath $setupExe
     Assert-ExeHasEmbeddedIcon -FilePath $setupExe

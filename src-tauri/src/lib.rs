@@ -1,5 +1,7 @@
+
 use std::path::PathBuf;
 use std::sync::Mutex;
+
 use tauri::{Manager, RunEvent};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
@@ -13,6 +15,7 @@ fn resolve_user_data_dir() -> Option<PathBuf> {
             return Some(PathBuf::from(trimmed));
         }
     }
+
     #[cfg(target_os = "windows")]
     {
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
@@ -22,6 +25,7 @@ fn resolve_user_data_dir() -> Option<PathBuf> {
             }
         }
     }
+
     None
 }
 
@@ -41,7 +45,10 @@ fn spawn_backend_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         .env("WAPP_PARENT_PID", std::process::id().to_string());
 
     if let Some(data_dir) = resolve_user_data_dir() {
-        command = command.env("WAPP_DATA_DIR", data_dir.to_string_lossy().to_string());
+        command = command.env(
+            "WAPP_DATA_DIR",
+            data_dir.to_string_lossy().to_string(),
+        );
     }
 
     let (mut rx, child) = command
@@ -52,7 +59,6 @@ fn spawn_backend_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         *guard = Some(child);
     }
 
-    // Drain sidecar output streams cleanly without logging sensitive payloads.
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             if let CommandEvent::Terminated(payload) = event {
@@ -82,22 +88,27 @@ pub fn run() {
 
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
-        }));
+        builder = builder.plugin(
+            tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }),
+        );
     }
 
     let app = builder
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(SidecarState(Mutex::new(None)))
         .setup(|app| {
             if let Err(err) = spawn_backend_sidecar(app.handle()) {
                 eprintln!("[wapp-desktop] {err}");
             }
+
             Ok(())
         })
         .build(tauri::generate_context!())

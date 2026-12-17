@@ -142,13 +142,18 @@ if (nodeMajor >= 26) {
     }
   }
 
-  const postjectBin = join(
-    backendDir,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'postject.cmd' : 'postject',
-  );
+  // Invoke postject's JavaScript CLI with the current Node executable.
+  // This avoids relying on the Windows .cmd shim, which can fail when
+  // launched through child_process.execFileSync on some Windows setups.
+  const postjectCli = join(backendDir, 'node_modules', 'postject', 'dist', 'cli.js');
+  if (!existsSync(postjectCli)) {
+    throw new Error(
+      `postject CLI not found at ${postjectCli}. Run "npm ci" inside backend/ first.`,
+    );
+  }
+
   const postjectArgs = [
+    postjectCli,
     sidecarOutputPath,
     'NODE_SEA_BLOB',
     seaBlobPath,
@@ -158,10 +163,9 @@ if (nodeMajor >= 26) {
   if (process.platform === 'darwin') postjectArgs.push('--macho-segment-name', 'NODE_SEA');
 
   console.info(`[sidecar] Injecting SEA blob into ${sidecarOutputPath}...`);
-  execFileSync(postjectBin, postjectArgs, {
+  execFileSync(process.execPath, postjectArgs, {
     stdio: 'inherit',
     cwd: backendDir,
-    shell: process.platform === 'win32',
   });
 
   if (process.platform === 'darwin') {

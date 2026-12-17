@@ -1,0 +1,33 @@
+CORRECTIFS WAPP CLIENT — 18/12/2026
+
+Copier ces fichiers à la racine du dépôt Wapp_Client en conservant les chemins :
+- backend/scripts/build-sidecar.mjs
+- .github/workflows/build-windows.yml
+- scripts/smoke-test-windows.ps1
+- docs/windows-build-release.md
+
+Corrections incluses :
+1. Le script SEA appelle directement le CLI JavaScript de postject avec Node,
+   au lieu de lancer le shim Windows postject.cmd.
+2. Le workflow copie le sidecar depuis src-tauri/binaries/ vers le ZIP portable.
+3. Tauri v2 produit pour l'updater Windows NSIS une archive *.nsis.zip et sa signature
+   *.nsis.zip.sig. Le workflow publie ces fichiers et fait pointer latest.json vers
+   l'archive updater, tout en gardant le setup.exe pour la première installation.
+4. Le smoke test vérifie maintenant les fichiers updater des Releases taguées.
+
+COMMANDES À EXÉCUTER APRÈS AVOIR COPIÉ LES FICHIERS (PowerShell, à la racine) :
+
+    npm ci
+    npm --prefix backend ci
+    npm test
+    npm run build
+    npm --prefix backend run check
+    npm --prefix backend run build
+    npm run desktop:build
+
+Ne crée pas encore de tag GitHub tant que la compilation locale n'a pas réussi.
+Les secrets TAURI_SIGNING_PRIVATE_KEY et TAURI_SIGNING_PRIVATE_KEY_PASSWORD restent
+uniquement dans GitHub Actions. Ne mets jamais la clé privée dans le dépôt ou dans le ZIP.
+
+La première version installée doit être une nouvelle build contenant le plugin updater.
+Les anciennes installations ne peuvent pas recevoir l'updater par magie.

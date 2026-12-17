@@ -1,3 +1,4 @@
+
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WApp",
@@ -54,6 +55,14 @@
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "untrusted comment: minisign public key: FE323E057AA7A5D3\nRWTTpad6BT4y/iYzo2DPlQYmAdpgH0FWDh8XDkf2HYQ8UcJWpkmjZgKJ",
+      "endpoints": [
+        "https://github.com/rubengermain4-exe/Wapp_Client/releases/latest/download/latest.json"
+      ]
     }
   }
 }

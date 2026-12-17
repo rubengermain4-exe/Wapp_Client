@@ -1,3 +1,4 @@
+
 name: Build Windows x64 (.exe & NSIS Installer)
 
 on:
@@ -41,7 +42,7 @@ jobs:
             package-lock.json
             backend/package-lock.json
 
-      - name: Setup Rust stable (x86_64-pc-windows-msvc)
+      - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -60,17 +61,16 @@ jobs:
           } elseif ("${{ github.ref }}" -match '^refs/tags/v(\d+\.\d+\.\d+)$') {
             $ver = $Matches[1]
           }
+
+          $confPath = "src-tauri/tauri.conf.json"
+          $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+
           if ($ver) {
-            Write-Host "Applying version $ver to tauri.conf.json"
-            $confPath = "src-tauri/tauri.conf.json"
-            $conf = Get-Content $confPath -Raw | ConvertFrom-Json
             $conf.version = $ver
-            $conf | ConvertTo-Json -Depth 10 | Set-Content -Path $confPath -Encoding UTF8
-            echo "app_version=$ver" >> $env:GITHUB_OUTPUT
-          } else {
-            $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
-            echo "app_version=$($conf.version)" >> $env:GITHUB_OUTPUT
+            $conf | ConvertTo-Json -Depth 20 | Set-Content -Path $confPath -Encoding UTF8
           }
+
+          echo "app_version=$($conf.version)" >> $env:GITHUB_OUTPUT
 
       - name: Install frontend dependencies
         run: npm ci
@@ -90,7 +90,7 @@ jobs:
           npm run check
           npm run build
 
-      - name: Build Windows x64 backend sidecar executable (Node SEA)
+      - name: Build Windows x64 backend sidecar executable
         working-directory: backend
         env:
           WAPP_TARGET_TRIPLE: x86_64-pc-windows-msvc
@@ -99,10 +99,33 @@ jobs:
       - name: Smoke-test Windows sidecar executable
         run: pwsh -File scripts/smoke-test-windows.ps1 -Phase sidecar
 
-      - name: Build Windows x64 Tauri 2 executable and NSIS installer
+      # Normal builds for branches and pull requests
+      - name: Build Windows application
+        if: "!startsWith(github.ref, 'refs/tags/v')"
         run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
 
-      - name: Stage flat final release assets (WApp-Setup-x64.exe & WApp-Portable-x64.zip)
+      # Signed updater build for version tags
+      - name: Build signed Windows updater
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            throw "Missing TAURI_SIGNING_PRIVATE_KEY GitHub secret."
+          }
+
+          $overlay = @{
+            bundle = @{
+              createUpdaterArtifacts = $true
+            }
+          } | ConvertTo-Json -Depth 5 -Compress
+
+          Set-Content -Path "src-tauri/tauri.updater.conf.json" -Value $overlay -Encoding UTF8
+
+          npx tauri build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.updater.conf.json
+
+      - name: Stage release assets
         run: |
           $releaseDir = "src-tauri\target\x86_64-pc-windows-msvc\release"
           $nsisDir = Join-Path $releaseDir "bundle\nsis"
@@ -113,15 +136,66 @@ jobs:
           New-Item -ItemType Directory -Path $portableStage, $assetsDir -Force | Out-Null
 
           $nsisInstaller = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+
           if (-not $nsisInstaller) {
             throw "NSIS installer not found in $nsisDir"
           }
+
           Copy-Item -LiteralPath $nsisInstaller.FullName -Destination (Join-Path $assetsDir "WApp-Setup-x64.exe")
 
           Copy-Item -LiteralPath (Join-Path $releaseDir "WApp.exe") -Destination $portableStage
-          Copy-Item -LiteralPath (Join-Path $releaseDir "wapp-backend.exe") -Destination $portableStage
+
+          # Tauri's externalBin source is built in src-tauri/binaries.
+          # Copy it beside WApp.exe for the flat portable archive.
+          $sidecarSource = "src-tauri\binaries\wapp-backend-x86_64-pc-windows-msvc.exe"
+          if (-not (Test-Path -LiteralPath $sidecarSource)) {
+            throw "Built sidecar not found: $sidecarSource"
+          }
+          Copy-Item -LiteralPath $sidecarSource -Destination (Join-Path $portableStage "wapp-backend.exe")
+
           Compress-Archive -Path "$portableStage\WApp.exe", "$portableStage\wapp-backend.exe" `
             -DestinationPath (Join-Path $assetsDir "WApp-Portable-x64.zip") -CompressionLevel Optimal -Force
+
+          # Additional signed updater assets for version releases.
+          # Tauri v2 updates Windows NSIS installations from the .nsis.zip
+          # archive, not directly from the ordinary setup.exe installer.
+          if ("${{ github.ref }}" -match '^refs/tags/v') {
+            $updaterBundle = Get-ChildItem -Path $nsisDir -Filter "*-setup.nsis.zip" | Select-Object -First 1
+
+            if (-not $updaterBundle) {
+              throw "Tauri NSIS updater bundle (*.nsis.zip) not found in $nsisDir"
+            }
+
+            $signaturePath = "$($updaterBundle.FullName).sig"
+            if (-not (Test-Path -LiteralPath $signaturePath)) {
+              throw "Updater signature not found: $signaturePath"
+            }
+
+            $signature = (Get-Content -Path $signaturePath -Raw).Trim()
+            $updaterAssetName = "WApp-Setup-x64.nsis.zip"
+            Copy-Item -LiteralPath $updaterBundle.FullName -Destination (Join-Path $assetsDir $updaterAssetName)
+            Copy-Item -LiteralPath $signaturePath -Destination (Join-Path $assetsDir "${updaterAssetName}.sig")
+
+            $version = "${{ steps.version.outputs.app_version }}"
+            $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+            $latest = @{
+              version = $version
+              notes = "WApp update $version"
+              pub_date = $pubDate
+              platforms = @{
+                "windows-x86_64" = @{
+                  signature = $signature
+                  url = "https://github.com/rubengermain4-exe/Wapp_Client/releases/latest/download/$updaterAssetName"
+                }
+              }
+            }
+
+            $latest | ConvertTo-Json -Depth 10 |
+              Set-Content -Path (Join-Path $assetsDir "latest.json") -Encoding UTF8
+
+            Write-Host "Generated latest.json for WApp $version"
+          }
 
       - name: Verify final artifact structure and smoke-test extracted portable WApp.exe
         run: pwsh -File scripts/smoke-test-windows.ps1 -Phase release
@@ -142,11 +216,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release on version tag
+      - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
             release-assets/WApp-Setup-x64.exe
+            release-assets/WApp-Setup-x64.exe.sig
             release-assets/WApp-Portable-x64.zip
+            release-assets/latest.json

@@ -39,15 +39,18 @@ Il est techniquement possible d’empaqueter `wapp-backend.exe` à l’intérieu
 
 Le workflow [`.github/workflows/build-windows.yml`](../.github/workflows/build-windows.yml) compile, vérifie la structure exacte des artéfacts, exécute les smoke tests Windows et publie :
 
-1. **Déclenchement manuel** : GitHub → **Actions** → **Build Windows x64 (.exe & NSIS Installer)** → **Run workflow** (avec version optionnelle `X.Y.Z`).
+1. **Build manuel** : GitHub → **Actions** → **Build Windows x64 (.exe & NSIS Installer)** → **Run workflow**. Il produit des artefacts de test, mais ne publie pas de Release updater. Pour publier une mise à jour signée, utilise un tag `vX.Y.Z`.
 2. **Déclenchement automatique sur tag** :
    ```bash
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
-   Un tag `v*` met à jour la version dans `src-tauri/tauri.conf.json` et publie automatiquement une **GitHub Release** contenant strictement :
-   - `WApp-Setup-x64.exe`
-   - `WApp-Portable-x64.zip`
+   Un tag `v*` met à jour la version dans `src-tauri/tauri.conf.json`, génère les artefacts updater signés et publie une **GitHub Release** contenant :
+   - `WApp-Setup-x64.exe` — installateur initial.
+   - `WApp-Portable-x64.zip` — application portable.
+   - `WApp-Setup-x64.nsis.zip` — archive utilisée par Tauri Updater.
+   - `WApp-Setup-x64.nsis.zip.sig` — signature de l'archive updater.
+   - `latest.json` — manifeste consulté par l'application.
 3. **Artéfacts GitHub Actions** :
    - `WApp-Setup-x64` → `WApp-Setup-x64.exe`
    - `WApp-Portable-x64` → `WApp-Portable-x64.zip` (`WApp.exe` + `wapp-backend.exe` à la racine)
@@ -55,7 +58,7 @@ Le workflow [`.github/workflows/build-windows.yml`](../.github/workflows/build-w
 ### Tests automatisés exécutés sur Windows (`scripts/smoke-test-windows.ps1`)
 - `npm test` & `npm run build` (frontend) + `cd backend && npm run check && npm run build` (backend).
 - **Phase `sidecar`** : vérifie l’en-tête PE, `GET /health`, l’acceptation Socket.IO pour `http://tauri.localhost`, le rejet `403` d’une origine externe, le rejet `403` d’un jeton `/__shutdown` invalide et l’arrêt propre code `0` avec jeton valide.
-- **Phase `release`** : vérifie que `release-assets/` contient strictement `WApp-Setup-x64.exe` et `WApp-Portable-x64.zip`, vérifie que `WApp-Portable-x64.zip` contient strictement `WApp.exe` et `wapp-backend.exe` à plat (zéro dossier imbriqué, zéro fichier dev), extrait le ZIP portable dans un dossier temporaire, lance `WApp.exe`, confirme le démarrage silencieux de `wapp-backend.exe` sur `127.0.0.1:3210/health`, puis ferme `WApp.exe` et confirme zéro processus `wapp-backend.exe` orphelin.
+- **Phase `release`** : vérifie les deux artefacts standards et, sur une Release taguée, les trois fichiers updater signés (`.nsis.zip`, `.sig`, `latest.json`). Elle vérifie aussi que le ZIP portable contient strictement `WApp.exe` et `wapp-backend.exe` à plat, lance l'application extraite, confirme le démarrage du backend sur `127.0.0.1:3210/health`, puis vérifie l'arrêt du sidecar.
 
 ---
 
@@ -82,4 +85,4 @@ npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
 1. Télécharger **`WApp-Setup-x64.exe`** (ou décompresser **`WApp-Portable-x64.zip`** dans un dossier et lancer **`WApp.exe`**).
 2. Avec `WApp-Setup-x64.exe`, l’installation se fait en français dans `%LOCALAPPDATA%\WApp` sans droits administrateur et crée un seul raccourci **WApp** (Bureau + Menu Démarrer).
 3. Ouvrir **WApp**, aller dans **Connexion → Connecter WhatsApp**, puis scanner le QR code depuis WhatsApp sur téléphone.
-4. Lors d’une mise à jour, relancer simplement le nouveau `WApp-Setup-x64.exe` : la session dans `%LOCALAPPDATA%\WAppClient\auth` reste intacte.
+4. Après l'installation initiale d'une version compatible avec Tauri Updater, ouvrir **Paramètres → Mises à jour** puis cliquer sur **Vérifier les mises à jour**. Les nouvelles versions signées sont téléchargées depuis la GitHub Release et installées sans supprimer la session dans `%LOCALAPPDATA%\WAppClient\auth`.
