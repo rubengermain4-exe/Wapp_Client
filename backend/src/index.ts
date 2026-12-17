@@ -140,7 +140,22 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 if (process.env.WAPP_SUPERVISED === '1') {
-  process.stdin.resume();
+  process.stdin.on('data', () => { /* keep flowing mode active for Windows pipe EOF detection */ });
   process.stdin.on('end', shutdown);
   process.stdin.on('close', shutdown);
+  process.stdin.on('error', shutdown);
+  process.stdin.resume();
+
+  const parentPid = Number(process.env.WAPP_PARENT_PID);
+  if (Number.isInteger(parentPid) && parentPid > 1) {
+    const parentWatch = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch {
+        clearInterval(parentWatch);
+        shutdown();
+      }
+    }, 1500);
+    parentWatch.unref();
+  }
 }

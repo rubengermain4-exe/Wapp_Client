@@ -94,7 +94,9 @@ if ($Phase -eq "sidecar") {
         # Verify graceful shutdown on stdin close (supervised mode)
         $proc.StandardInput.Close()
         if (-not $proc.WaitForExit(8000)) {
-            throw "Sidecar did not exit cleanly within 8s after stdin EOF."
+            $errOut = ""
+            try { $proc.Kill(); $errOut = $proc.StandardError.ReadToEnd() } catch {}
+            throw "Sidecar did not exit cleanly within 8s after stdin EOF. Stderr: $errOut"
         }
         if ($proc.ExitCode -ne 0) {
             throw "Sidecar exited with non-zero code: $($proc.ExitCode)"
@@ -165,8 +167,12 @@ if ($Phase -eq "bundle") {
                 $appProc.WaitForExit(3000) | Out-Null
             }
         }
-        Start-Sleep -Seconds 2
-        $orphans = Get-Process -Name "wapp-backend" -ErrorAction SilentlyContinue
+        $orphans = $null
+        for ($w = 0; $w -lt 12; $w++) {
+            $orphans = Get-Process -Name "wapp-backend" -ErrorAction SilentlyContinue
+            if (-not $orphans) { break }
+            Start-Sleep -Milliseconds 500
+        }
         if ($orphans) {
             $orphans | Stop-Process -Force -ErrorAction SilentlyContinue
             throw "Orphan wapp-backend.exe process remained after closing wapp-client.exe!"

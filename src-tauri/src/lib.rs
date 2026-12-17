@@ -35,7 +35,10 @@ fn spawn_backend_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
         .sidecar("wapp-backend")
         .map_err(|err| format!("Sidecar wapp-backend introuvable: {err}"))?;
 
-    command = command.env("WAPP_PORT", "3210").env("WAPP_SUPERVISED", "1");
+    command = command
+        .env("WAPP_PORT", "3210")
+        .env("WAPP_SUPERVISED", "1")
+        .env("WAPP_PARENT_PID", std::process::id().to_string());
 
     if let Some(data_dir) = resolve_user_data_dir() {
         command = command.env("WAPP_DATA_DIR", data_dir.to_string_lossy().to_string());
