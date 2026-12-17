@@ -1,14 +1,19 @@
 [package]
 name = "wapp-client"
 version = "0.1.0"
-description = "WApp Client — client desktop local WhatsApp"
-authors = ["WApp Client"]
+description = "WApp — client desktop local WhatsApp"
+authors = ["WApp"]
 edition = "2021"
 rust-version = "1.77.2"
+default-run = "WApp"
 
 [lib]
 name = "wapp_client_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "WApp"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

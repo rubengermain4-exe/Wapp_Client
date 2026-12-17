@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("sidecar", "bundle")]
+    [ValidateSet("sidecar", "release")]
     [string]$Phase = "sidecar"
 )
 
@@ -126,38 +126,61 @@ if ($Phase -eq "sidecar") {
     exit 0
 }
 
-if ($Phase -eq "bundle") {
-    $releaseDir = "src-tauri\target\x86_64-pc-windows-msvc\release"
-    $appExe = Join-Path $releaseDir "wapp-client.exe"
-    $bundledSidecar = Join-Path $releaseDir "wapp-backend.exe"
-    $nsisDir = Join-Path $releaseDir "bundle\nsis"
+if ($Phase -eq "release") {
+    $assetsDir = Resolve-Path "release-assets"
+    $setupExe = Join-Path $assetsDir "WApp-Setup-x64.exe"
+    $portableZip = Join-Path $assetsDir "WApp-Portable-x64.zip"
 
-    Assert-PeExecutable -FilePath $appExe
-    Assert-PeExecutable -FilePath $bundledSidecar
-
-    $setupInstallers = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" -ErrorAction Stop
-    if (-not $setupInstallers -or $setupInstallers.Count -lt 1) {
-        throw "No NSIS *-setup.exe installer found in $nsisDir"
+    # 1. Verify release-assets/ contains strictly the two final assets (no subfolders or duplicates)
+    $entries = Get-ChildItem -LiteralPath $assetsDir -Force
+    $entryNames = ($entries | Select-Object -ExpandProperty Name | Sort-Object)
+    $expectedAssets = @("WApp-Portable-x64.zip", "WApp-Setup-x64.exe")
+    if (($entryNames -join ",") -ne ($expectedAssets -join ",")) {
+        throw "Unexpected files in release-assets/: $($entryNames -join ', '). Expected strictly: $($expectedAssets -join ', ')"
     }
-    foreach ($installer in $setupInstallers) {
-        Assert-PeExecutable -FilePath $installer.FullName
-    }
+    Write-Host "[OK] release-assets/ contains strictly: $($entryNames -join ', ')"
 
-    # Verify wapp-client.exe launches and brings up the bundled sidecar on 127.0.0.1:3210
-    $tempDataDir = Join-Path $env:TEMP ("wapp-app-smoke-" + [guid]::NewGuid().ToString("N"))
+    Assert-PeExecutable -FilePath $setupExe
+
+    # 2. Verify WApp-Portable-x64.zip has a completely flat structure: strictly WApp.exe + wapp-backend.exe
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($portableZip)
+    try {
+        $zipEntries = ($zip.Entries | Select-Object -ExpandProperty FullName | Sort-Object)
+    } finally {
+        $zip.Dispose()
+    }
+    $expectedZipEntries = @("WApp.exe", "wapp-backend.exe")
+    if (($zipEntries -join ",") -ne ($expectedZipEntries -join ",")) {
+        throw "Unexpected entries inside WApp-Portable-x64.zip: $($zipEntries -join ', '). Expected strictly flat: $($expectedZipEntries -join ', ')"
+    }
+    $zipInfo = Get-Item -LiteralPath $portableZip
+    Write-Host "[OK] WApp-Portable-x64.zip structure verified flat ($([math]::Round($zipInfo.Length / 1MB, 2)) MB): $($zipEntries -join ', ')"
+
+    # 3. Extract WApp-Portable-x64.zip into an isolated directory and smoke-test WApp.exe from there
+    $extractDir = Join-Path $env:TEMP ("wapp-portable-test-" + [guid]::NewGuid().ToString("N"))
+    $tempDataDir = Join-Path $env:TEMP ("wapp-data-test-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
     New-Item -ItemType Directory -Path $tempDataDir -Force | Out-Null
 
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = (Resolve-Path $appExe)
-    $psi.WorkingDirectory = (Resolve-Path $releaseDir)
-    $psi.UseShellExecute = $false
-    $psi.EnvironmentVariables["WAPP_DATA_DIR"] = $tempDataDir
-
-    $appProc = New-Object System.Diagnostics.Process
-    $appProc.StartInfo = $psi
-
+    $appProc = $null
     try {
+        Expand-Archive -LiteralPath $portableZip -DestinationPath $extractDir -Force
+        $portableAppExe = Join-Path $extractDir "WApp.exe"
+        $portableBackendExe = Join-Path $extractDir "wapp-backend.exe"
+        Assert-PeExecutable -FilePath $portableAppExe
+        Assert-PeExecutable -FilePath $portableBackendExe
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $portableAppExe
+        $psi.WorkingDirectory = $extractDir
+        $psi.UseShellExecute = $false
+        $psi.EnvironmentVariables["WAPP_DATA_DIR"] = $tempDataDir
+
+        $appProc = New-Object System.Diagnostics.Process
+        $appProc.StartInfo = $psi
         [void]$appProc.Start()
+
         $backendUp = $false
         for ($i = 0; $i -lt 30; $i++) {
             try {
@@ -171,9 +194,9 @@ if ($Phase -eq "bundle") {
             }
         }
         if (-not $backendUp) {
-            throw "wapp-client.exe did not bring up sidecar on http://127.0.0.1:3210/health within 15s."
+            throw "Extracted portable WApp.exe did not bring up wapp-backend.exe on http://127.0.0.1:3210/health within 15s."
         }
-        Write-Host "[OK] wapp-client.exe launched and started bundled wapp-backend.exe on 127.0.0.1:3210"
+        Write-Host "[OK] Extracted portable WApp.exe launched and silently started wapp-backend.exe on 127.0.0.1:3210"
     } finally {
         if ($appProc -and -not $appProc.HasExited) {
             $appProc.CloseMainWindow() | Out-Null
@@ -190,9 +213,10 @@ if ($Phase -eq "bundle") {
         }
         if ($orphans) {
             $orphans | Stop-Process -Force -ErrorAction SilentlyContinue
-            throw "Orphan wapp-backend.exe process remained after closing wapp-client.exe!"
+            throw "Orphan wapp-backend.exe process remained after closing WApp.exe!"
         }
         Write-Host "[OK] Clean shutdown verified (zero orphan wapp-backend.exe processes)"
+        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $tempDataDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     exit 0
