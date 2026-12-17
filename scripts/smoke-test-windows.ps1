@@ -28,6 +28,7 @@ if ($Phase -eq "sidecar") {
     $tempDataDir = Join-Path $env:TEMP ("wapp-smoke-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tempDataDir -Force | Out-Null
 
+    $shutdownToken = ([guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N"))
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $sidecarPath
     $psi.UseShellExecute = $false
@@ -38,6 +39,7 @@ if ($Phase -eq "sidecar") {
     $psi.EnvironmentVariables["WAPP_PORT"] = "3299"
     $psi.EnvironmentVariables["WAPP_DATA_DIR"] = $tempDataDir
     $psi.EnvironmentVariables["WAPP_SUPERVISED"] = "1"
+    $psi.EnvironmentVariables["WAPP_SHUTDOWN_TOKEN"] = $shutdownToken
 
     $proc = New-Object System.Diagnostics.Process
     $proc.StartInfo = $psi
@@ -91,14 +93,29 @@ if ($Phase -eq "sidecar") {
         }
         Write-Host "[OK] Untrusted origin rejected with HTTP 403"
 
-        # Verify graceful shutdown in supervised mode
-        $proc.StandardInput.WriteLine("shutdown")
-        $proc.StandardInput.Flush()
-        $proc.StandardInput.Close()
+        # Verify /__shutdown rejects invalid token with HTTP 403
+        $badTokenRejected = $false
+        try {
+            Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:3299/__shutdown" `
+                -Headers @{ "x-wapp-shutdown-token" = "wrong-token-value" } -UseBasicParsing -TimeoutSec 5 | Out-Null
+        } catch {
+            if ([int]$_.Exception.Response.StatusCode -eq 403) { $badTokenRejected = $true }
+        }
+        if (-not $badTokenRejected) {
+            throw "Expected HTTP 403 for invalid shutdown token!"
+        }
+        Write-Host "[OK] Invalid shutdown token rejected with HTTP 403"
+
+        # Verify graceful shutdown with valid per-launch supervisor token
+        $shutResp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:3299/__shutdown" `
+            -Headers @{ "x-wapp-shutdown-token" = $shutdownToken } -TimeoutSec 5
+        if ($shutResp.ok -ne $true) {
+            throw "Unexpected /__shutdown response"
+        }
         if (-not $proc.WaitForExit(8000)) {
             $errOut = ""
             try { $proc.Kill(); $errOut = $proc.StandardError.ReadToEnd() } catch {}
-            throw "Sidecar did not exit cleanly within 8s after shutdown signal. Stderr: $errOut"
+            throw "Sidecar did not exit cleanly within 8s after /__shutdown. Stderr: $errOut"
         }
         if ($proc.ExitCode -ne 0) {
             throw "Sidecar exited with non-zero code: $($proc.ExitCode)"

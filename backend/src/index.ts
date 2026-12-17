@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Server, type Socket } from 'socket.io';
 import { MAX_MEDIA_SIZE, WhatsAppSession } from './whatsappSession.js';
 
@@ -7,12 +7,29 @@ process.umask(0o077);
 const host = '127.0.0.1';
 const port = Number(process.env.WAPP_PORT || 3210);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('WAPP_PORT doit être compris entre 1024 et 65535.');
+const shutdownToken = (process.env.WAPP_SHUTDOWN_TOKEN || '').trim();
+function validShutdownToken(headerValue: string | string[] | undefined): boolean {
+  if (shutdownToken.length < 16 || typeof headerValue !== 'string') return false;
+  const expected = Buffer.from(shutdownToken, 'utf8');
+  const provided = Buffer.from(headerValue.trim(), 'utf8');
+  return expected.length === provided.length && timingSafeEqual(expected, provided);
+}
 const defaultOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000', 'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'];
 const allowedOrigins = new Set([...defaultOrigins, ...(process.env.WAPP_ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean)]);
 const httpServer = createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/health') {
     response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     response.end(JSON.stringify({ ok: true, service: 'wapp-local-backend' })); return;
+  }
+  if (request.method === 'POST' && request.url === '/__shutdown' && shutdownToken.length >= 16) {
+    if (!validShutdownToken(request.headers['x-wapp-shutdown-token'])) {
+      response.writeHead(403, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      response.end(JSON.stringify({ error: 'forbidden' })); return;
+    }
+    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    response.end(JSON.stringify({ ok: true, shuttingDown: true }));
+    setTimeout(shutdown, 20);
+    return;
   }
   response.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   response.end(JSON.stringify({ error: 'not_found' }));
