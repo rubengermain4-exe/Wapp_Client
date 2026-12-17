@@ -160,6 +160,26 @@ export class WhatsAppSession {
     } finally { this.startPromise = undefined; }
   }
 
+  async requestPairingCode(phoneNumber: string): Promise<string> {
+    const phone = phoneNumber.replace(/[^0-9]/g, '');
+    if (phone.length < 8 || phone.length > 15) throw new Error('Saisissez un numéro international valide avec son indicatif.');
+    if (this.status === 'connected') throw new Error('WhatsApp est déjà connecté. Déconnectez la session avant de recommencer.');
+    if (!this.socket) await this.start();
+    const socket = this.socket;
+    if (!socket) throw new Error('Impossible de démarrer la connexion WhatsApp. Réessayez.');
+    // Baileys doit avoir initialisé le transport avant de demander le code compagnon.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    if (this.socket !== socket) throw new Error('La connexion a été interrompue. Réessayez.');
+    try {
+      const code = await socket.requestPairingCode(phone);
+      this.clearQr();
+      this.setState('connecting');
+      return code;
+    } catch (error) {
+      throw new Error(error instanceof Error ? `WhatsApp n’a pas pu générer le code : ${error.message}` : 'WhatsApp n’a pas pu générer le code de liaison.');
+    }
+  }
+
   private async openSocket() {
     await prepareAuthDirectory();
     const { state, saveCreds } = await useMultiFileAuthState(authDirectory);

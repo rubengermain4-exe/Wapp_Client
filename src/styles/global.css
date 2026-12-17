@@ -41,3 +41,15 @@
 .list .no-conversations{padding:35px 16px}
 .list-bottom .connection-dot.is-offline{background:#7188a2}
 @media(max-width:650px){.conversation-item{padding:9px 7px}.conversation-item-copy small{max-width:170px}}
+
+/* Phone-number companion pairing */
+.connection-methods{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}
+.connection-methods button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 15px}
+.phone-pairing-panel{display:grid;gap:12px;padding:22px;border:1px solid var(--border-color,rgba(128,128,128,.22));border-radius:18px;background:var(--surface-secondary,rgba(128,128,128,.05))}
+.phone-pairing-panel label{font-weight:600}
+.phone-pairing-panel input{width:100%;min-height:48px;padding:0 14px;border:1px solid var(--border-color,rgba(128,128,128,.3));border-radius:10px;background:var(--surface-primary,transparent);color:inherit;font:inherit}
+.phone-pairing-panel small{opacity:.72;line-height:1.5}
+.phone-pairing-panel button{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.pairing-code-result{display:grid;gap:14px;text-align:center}
+.pairing-code{padding:18px 12px;border-radius:12px;background:var(--surface-primary,rgba(128,128,128,.12));font-size:clamp(27px,6vw,38px);font-weight:750;letter-spacing:.18em;font-variant-numeric:tabular-nums}
+.pairing-code-result p{line-height:1.6;margin:0;opacity:.82}

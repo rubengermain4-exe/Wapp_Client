@@ -151,6 +151,16 @@ export const connectionClient = {
     contactSubscribers.add(listener);
     return () => contactSubscribers.delete(listener);
   },
+  async pairByPhone(phoneNumber: string): Promise<string> {
+    if (!socket?.connected) throw new Error('Le backend local ne répond pas encore.');
+    return await new Promise<string>((resolve, reject) => {
+      socket!.timeout(30000).emit('session:pair-by-phone', phoneNumber, (error: Error | null, response?: { ok?: boolean; code?: string; error?: string }) => {
+        if (error) { reject(new Error('Le backend ne répond pas à la demande de code.')); return; }
+        if (!response?.ok || !response.code) { reject(new Error(response?.error || 'Impossible de générer le code de liaison.')); return; }
+        resolve(response.code);
+      });
+    });
+  },
   start() {
     if (!socket?.connected) {
       setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Le backend local ne répond pas encore.' });

@@ -36,6 +36,15 @@ io.on('connection', (client) => {
     try { await session.sendText(data.conversationId, data.text); acknowledge?.({ ok: true }); }
     catch (error) { acknowledge?.({ ok: false, error: error instanceof Error ? error.message : 'Échec de l’envoi du message.' }); }
   });
+  client.on('session:pair-by-phone', async (phoneNumber: unknown, acknowledge?: (result: { ok: boolean; code?: string; error?: string }) => void) => {
+    if (typeof phoneNumber !== 'string') { acknowledge?.({ ok: false, error: 'Numéro de téléphone invalide.' }); return; }
+    try {
+      const code = await session.requestPairingCode(phoneNumber);
+      acknowledge?.({ ok: true, code });
+    } catch (error) {
+      acknowledge?.({ ok: false, error: error instanceof Error ? error.message : 'Échec de la génération du code.' });
+    }
+  });
   client.on('session:start', () => { void session.start(); });
   client.on('session:logout', () => { void session.logout().catch(() => client.emit('session:error', { message: 'La déconnexion locale a échoué.' })); });
 });
