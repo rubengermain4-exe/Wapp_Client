@@ -32,7 +32,6 @@ if ($Phase -eq "sidecar") {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $sidecarPath
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true

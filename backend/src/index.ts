@@ -157,17 +157,6 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 if (process.env.WAPP_SUPERVISED === '1') {
-  let stdinBuffer = '';
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', (chunk: string) => {
-    stdinBuffer = (stdinBuffer + chunk).slice(-64);
-    if (stdinBuffer.includes('shutdown')) shutdown();
-  });
-  process.stdin.on('end', shutdown);
-  process.stdin.on('close', shutdown);
-  process.stdin.on('error', shutdown);
-  process.stdin.resume();
-
   const parentPid = Number(process.env.WAPP_PARENT_PID);
   if (Number.isInteger(parentPid) && parentPid > 1) {
     const parentWatch = setInterval(() => {
