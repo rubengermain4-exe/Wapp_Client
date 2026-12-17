@@ -21,6 +21,25 @@ function Assert-PeExecutable {
     Write-Host "[OK] PE executable verified: $FilePath ($([math]::Round($info.Length / 1MB, 2)) MB)"
 }
 
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Win32IconCheck {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+}
+"@
+
+function Assert-ExeHasEmbeddedIcon {
+    param([string]$FilePath)
+    $resolved = (Resolve-Path -LiteralPath $FilePath).Path
+    $count = [Win32IconCheck]::ExtractIconEx($resolved, -1, $null, $null, 0)
+    if ($count -lt 1) {
+        throw "No embedded Windows icon resource found in: $resolved"
+    }
+    Write-Host "[OK] Embedded icon resource verified ($count icon group(s)): $resolved"
+}
+
 if ($Phase -eq "sidecar") {
     $sidecarPath = Resolve-Path "src-tauri\binaries\wapp-backend-x86_64-pc-windows-msvc.exe"
     Assert-PeExecutable -FilePath $sidecarPath
@@ -141,6 +160,7 @@ if ($Phase -eq "release") {
     Write-Host "[OK] release-assets/ contains strictly: $($entryNames -join ', ')"
 
     Assert-PeExecutable -FilePath $setupExe
+    Assert-ExeHasEmbeddedIcon -FilePath $setupExe
 
     # 2. Verify WApp-Portable-x64.zip has a completely flat structure: strictly WApp.exe + wapp-backend.exe
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -169,6 +189,7 @@ if ($Phase -eq "release") {
         $portableAppExe = Join-Path $extractDir "WApp.exe"
         $portableBackendExe = Join-Path $extractDir "wapp-backend.exe"
         Assert-PeExecutable -FilePath $portableAppExe
+        Assert-ExeHasEmbeddedIcon -FilePath $portableAppExe
         Assert-PeExecutable -FilePath $portableBackendExe
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
