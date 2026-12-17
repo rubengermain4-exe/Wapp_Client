@@ -11,6 +11,7 @@ import SettingsPage from '../features/settings/SettingsPage';
 import ConnectionPage from '../features/connection/ConnectionPage';
 import { getLocalPreferences } from '../services/localPreferences';
 import { useConnectionSnapshot } from '../services/connectionClient';
+import { syncDesktopWindowTheme } from '../services/desktopWindow';
 
 const pageNames: Record<string, string> = { '/': 'Conversations', '/contacts': 'Contacts', '/groupes': 'Groupes', '/mediatheque': 'Médiathèque', '/sauvegardes': 'Sauvegardes', '/parametres': 'Paramètres', '/connexion': 'Connexion' };
 function connectionLabel(status: string, available: boolean) {
@@ -28,6 +29,7 @@ function Workspace() {
   useEffect(() => {
     document.documentElement.dataset.theme = preferences.theme;
     document.documentElement.dataset.compact = String(preferences.compactMode);
+    void syncDesktopWindowTheme(preferences.theme);
   }, [preferences]);
   useEffect(() => {
     const refresh = () => setPreferences(getLocalPreferences());

@@ -9,3 +9,8 @@ coverage/
 backend/node_modules/
 backend/dist/
 backend/data/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/wapp-backend*
+release-assets/
+dist-windows-portable/
