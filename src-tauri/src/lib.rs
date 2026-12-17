@@ -70,7 +70,9 @@ fn spawn_backend_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
 
 fn stop_backend_sidecar(app: &tauri::AppHandle) {
     if let Ok(mut guard) = app.state::<SidecarState>().0.lock() {
-        if let Some(child) = guard.take() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.write(b"shutdown\n");
+            std::thread::sleep(std::time::Duration::from_millis(250));
             let _ = child.kill();
         }
     }

@@ -91,12 +91,14 @@ if ($Phase -eq "sidecar") {
         }
         Write-Host "[OK] Untrusted origin rejected with HTTP 403"
 
-        # Verify graceful shutdown on stdin close (supervised mode)
+        # Verify graceful shutdown in supervised mode
+        $proc.StandardInput.WriteLine("shutdown")
+        $proc.StandardInput.Flush()
         $proc.StandardInput.Close()
         if (-not $proc.WaitForExit(8000)) {
             $errOut = ""
             try { $proc.Kill(); $errOut = $proc.StandardError.ReadToEnd() } catch {}
-            throw "Sidecar did not exit cleanly within 8s after stdin EOF. Stderr: $errOut"
+            throw "Sidecar did not exit cleanly within 8s after shutdown signal. Stderr: $errOut"
         }
         if ($proc.ExitCode -ne 0) {
             throw "Sidecar exited with non-zero code: $($proc.ExitCode)"
