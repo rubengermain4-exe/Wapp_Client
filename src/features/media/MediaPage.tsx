@@ -7,9 +7,9 @@ const filters: Array<{ id: 'all' | MediaKind; label: string }> = [{ id: 'all', l
 const icons = { image: ImageIcon, video: Video, document: FileText, audio: AudioLines };
 export default function MediaPage() {
   return <main className="section-page">
-    <PageHeading eyebrow="CONTENUS WHATSAPP" title="Médiathèque" description="Les pièces jointes ne sont pas encore synchronisées depuis WhatsApp." icon={Images} action={<span className="local-only-pill">En attente d’intégration</span>}/>
+    <PageHeading eyebrow="CONTENUS WHATSAPP" title="Médiathèque" description="Consultez et téléchargez les pièces jointes depuis leurs conversations WhatsApp." icon={Images} action={<span className="local-only-pill">Voir dans les conversations</span>}/>
     <div className="media-summary">{mediaKinds.map(({ id, label }) => { const Icon = icons[id]; return <div className="media-stat" key={id}><span><Icon size={14}/> {label}</span><strong>—</strong></div>; })}</div>
     <div className="section-toolbar media-toolbar"><div className="filter-tabs" aria-label="Filtres indisponibles tant que la médiathèque n’est pas synchronisée">{filters.map(({ id, label }) => <button type="button" key={id} disabled aria-disabled="true" title="Disponible après intégration de la médiathèque">{label}<small>—</small></button>)}</div><label className="search page-search unavailable-search"><Search size={17}/><input aria-label="Recherche de médias indisponible" disabled placeholder="Recherche indisponible"/></label></div>
-    <div className="media-grid"><div className="empty-state media-empty-state" role="status"><Images size={24}/><strong>Médiathèque indisponible</strong><span>Les images, vidéos, documents et audios ne sont pas chargés par cette version.</span></div></div>
+    <div className="media-grid"><div className="empty-state media-empty-state" role="status"><Images size={24}/><strong>Vue globale non synchronisée</strong><span>Les médias reçus et envoyés restent consultables depuis la conversation correspondante.</span></div></div>
   </main>;
 }

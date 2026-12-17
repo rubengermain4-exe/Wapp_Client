@@ -1,8 +1,8 @@
 # WApp Client
 
-Application locale responsive en React 18, TypeScript et Vite. Le design et les écrans Conversations, Contacts, Groupes, Médiathèque, Sauvegardes et Paramètres sont conservés, mais aucun contenu WhatsApp fictif n’est préchargé. Les messages, contacts, groupes, médias et sauvegardes restent indisponibles tant qu’une intégration correspondante n’existe pas.
+Application locale responsive en React 18, TypeScript et Vite. Le design et les écrans Conversations, Contacts, Groupes, Médiathèque, Sauvegardes et Paramètres sont conservés. Aucune conversation ou pièce jointe fictive n’est préchargée; les chats, contacts et messages présentés viennent uniquement des événements Baileys reçus.
 
-La liaison locale Baileys/Socket.IO déjà présente fournit un QR réel, des états de session réels, une session persistante côté backend et la déconnexion. Elle ne synchronise pas les messages, contacts, groupes ou médias.
+La liaison Baileys/Socket.IO fournit l’association QR/code, synchronise les conversations, contacts et messages que WhatsApp transmet, et prend en charge les messages texte, pièces jointes, accusés, citations, réactions, transfert, suppression, présence et saisie. Les fichiers sont limités à 15 Mo; les médias reçus sont téléchargés à la demande et les données restent en mémoire du backend.
 
 ## Démarrer en local
 
@@ -19,14 +19,14 @@ npm ci
 npm run dev
 ```
 
-Ouvrir `http://127.0.0.1:3000`, puis **Connexion → Connecter WhatsApp**. Le scan s’effectue dans WhatsApp → Appareils connectés → Lier un appareil. Après la première association, le backend restaure la session locale. Le Preview hébergé ne peut pas accéder au backend local et ne peut pas afficher le QR du compte.
+Ouvrir `http://127.0.0.1:3000`, puis **Connexion → Connecter WhatsApp**. Le scan s’effectue dans WhatsApp → Appareils connectés → Lier un appareil. Après la première association, le backend restaure la session locale. Le Preview hébergé ne peut pas accéder au backend local et ne peut pas afficher le QR du compte. Les envois, reçus, codecs de message vocal et permissions de suppression/transfert doivent être vérifiés avec un appareil WhatsApp associé; sans session liée, le backend retourne explicitement une erreur.
 
 Build/tests frontend : `npm run build` et `npm test`. Build/typecheck backend : `cd backend && npm run build` ou `npm run check`.
 
 ## Données et limites
 
-La session Baileys est conservée sous le profil utilisateur du système d’exploitation, jamais dans le navigateur. L’interface reçoit seulement l’état de connexion et le QR temporaire en mémoire. Les états des sections métier restent explicitement non synchronisés; un état de connexion WhatsApp ne signifie pas que des messages ont été chargés.
+La session Baileys est conservée sous le profil utilisateur du système d’exploitation, jamais dans le navigateur. L’interface reçoit l’état et le QR temporaire, ainsi que les entités/message/media explicitement demandés. Les médias transitent localement via Socket.IO; un téléchargement s’appuie sur les données du message conservées en mémoire du backend et peut échouer si ce message n’est plus en cache ou si WhatsApp ne fournit plus le fichier.
 
-Le nom d’affichage, le thème et la densité sont des préférences d’interface conservées localement. Les anciens messages, contacts, médias et historiques fictifs du magasin navigateur antérieur sont supprimés au prochain chargement; seuls le thème et le mode compact peuvent être repris.
+Le nom d’affichage, le thème et la densité sont des préférences d’interface conservées localement. Les anciens messages, contacts, médias et historiques fictifs du magasin navigateur antérieur sont supprimés au prochain chargement; seuls le thème et le mode compact peuvent être repris. Les opérations de messagerie sont disponibles uniquement lorsque le backend local rapporte une session Baileys connectée.
 
 Baileys est un projet non officiel qui utilise le protocole WhatsApp Web et n’est pas affilié à WhatsApp/Meta. Son utilisation dépend des conditions applicables au compte. Consulter [les instructions du backend local](backend/README.md), [l’architecture](architecture.md) et les [exigences](requirements.md).

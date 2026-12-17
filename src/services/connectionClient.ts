@@ -56,6 +56,18 @@ function localBackendUrl() {
 function allowedStatus(value: unknown): value is ConnectionStatus {
   return value === 'disconnected' || value === 'connecting' || value === 'connected' || value === 'disconnecting';
 }
+type SocketAck = { ok?: boolean; error?: string };
+function emitAck<T extends object = {}>(event: string, payload: unknown, timeout = 45_000): Promise<T & SocketAck> {
+  if (!socket?.connected) return Promise.reject(new Error('Le backend local ne répond pas.'));
+  const client = socket as Socket<any, any>;
+  return new Promise<T & SocketAck>((resolve, reject) => {
+    client.timeout(timeout).emit(event, payload, (error: Error | null, response?: T & SocketAck) => {
+      if (error) { reject(new Error('Le backend ne répond pas à la demande.')); return; }
+      if (!response?.ok) { reject(new Error(response?.error || 'La demande a échoué.')); return; }
+      resolve(response);
+    });
+  });
+}
 
 export const connectionClient = {
   getSnapshot: () => snapshot,
@@ -78,7 +90,7 @@ export const connectionClient = {
       socket.on('connect', () => {
         setSnapshot({ status: 'disconnected', backendAvailable: true });
         socket?.emit('session:get');
-        if (activeConversationId) socket?.emit('messages:get', activeConversationId);
+        if (activeConversationId) { socket?.emit('messages:get', activeConversationId); socket?.emit('presence:subscribe', activeConversationId); }
       });
       socket.on('disconnect', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Connexion au backend local interrompue. Nouvelle tentative automatique…' }));
       socket.on('connect_error', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Backend local indisponible. Démarrez-le avec « cd backend && npm ci && npm run dev ». ' }));
@@ -102,6 +114,13 @@ export const connectionClient = {
         emitMessagesChange();
       });
       socket.on('messages:clear', () => { messagesByConversation.clear(); emitMessagesChange(); });
+      socket.on('chat:presence', (payload: unknown) => {
+        if (!payload || typeof payload !== 'object') return;
+        const data = payload as { conversationId?: unknown; presence?: unknown };
+        if (typeof data.conversationId !== 'string' || !['available', 'composing', 'recording', 'unavailable'].includes(String(data.presence))) return;
+        conversations = conversations.map((chat) => chat.id === data.conversationId ? { ...chat, presence: data.presence as ConversationSummary['presence'] } : chat);
+        emitConversationsChange();
+      });
       socket.on('contacts:snapshot', (payload: unknown) => {
         if (!Array.isArray(payload)) return;
         contacts = payload.filter((item): item is WhatsAppContact => !!item && typeof item === 'object'
@@ -136,16 +155,55 @@ export const connectionClient = {
   subscribeConversations(listener: () => void) { conversationSubscribers.add(listener); return () => conversationSubscribers.delete(listener); },
   getMessagesSnapshot: (conversationId: string) => messagesByConversation.get(conversationId) ?? EMPTY_MESSAGES,
   subscribeMessages(listener: () => void) { messageSubscribers.add(listener); return () => messageSubscribers.delete(listener); },
-  requestMessages(conversationId: string) { activeConversationId = conversationId; if (socket?.connected) socket.emit('messages:get', conversationId); },
-  async sendMessage(conversationId: string, text: string) {
-    if (!socket?.connected) throw new Error('Le backend local ne répond pas.');
-    return await new Promise<void>((resolve, reject) => {
-      socket!.timeout(15000).emit('message:send', { conversationId, text }, (error: Error | null, response?: { ok?: boolean; error?: string }) => {
-        if (error) { reject(new Error('Le backend ne répond pas à la demande d’envoi.')); return; }
-        if (!response?.ok) { reject(new Error(response?.error || 'Échec de l’envoi.')); return; }
-        resolve();
-      });
+  requestMessages(conversationId: string) {
+    activeConversationId = conversationId;
+    if (socket?.connected) { socket.emit('messages:get', conversationId); socket.emit('presence:subscribe', conversationId); }
+  },
+  async sendMessage(conversationId: string, text: string, replyToId?: string) {
+    await emitAck('message:send', { conversationId, text, ...(replyToId ? { replyToId } : {}) });
+  },
+  async sendMedia(conversationId: string, file: File, caption = '', voice = false, onProgress?: (percent: number) => void) {
+    const maxSize = 15 * 1024 * 1024;
+    if (!file.size || file.size > maxSize) throw new Error('Le fichier doit peser au maximum 15 Mo.');
+    const start = await emitAck<{ uploadId?: string; chunkSize?: number }>('media:start', {
+      conversationId, fileName: file.name || 'message-vocal', mimeType: file.type || 'application/octet-stream', size: file.size, caption, voice,
     });
+    if (!start.uploadId || !start.chunkSize) throw new Error('Le backend n’a pas initialisé le transfert.');
+    const chunkSize = start.chunkSize;
+    try {
+      for (let offset = 0; offset < file.size; offset += chunkSize) {
+        const bytes = new Uint8Array(await file.slice(offset, Math.min(file.size, offset + chunkSize)).arrayBuffer());
+        await emitAck('media:chunk', { uploadId: start.uploadId, chunk: bytes }, 30_000);
+        onProgress?.(Math.min(94, Math.round((Math.min(file.size, offset + bytes.length) / file.size) * 94)));
+      }
+      onProgress?.(96);
+      await emitAck('media:finish', { uploadId: start.uploadId }, 120_000);
+      onProgress?.(100);
+    } catch (error) {
+      socket?.emit('media:abort', start.uploadId);
+      throw error;
+    }
+  },
+  async getMedia(conversationId: string, messageId: string): Promise<Blob> {
+    const result = await emitAck<{ data?: unknown; mimeType?: string }>('media:get', { conversationId, messageId }, 120_000);
+    if (!(result.data instanceof ArrayBuffer) && !(result.data instanceof Uint8Array)) throw new Error('Le backend a renvoyé un média illisible.');
+    const bytes = result.data instanceof ArrayBuffer ? result.data : new Uint8Array(result.data).slice().buffer;
+    return new Blob([bytes], { type: result.mimeType || 'application/octet-stream' });
+  },
+  async deleteMessage(conversationId: string, messageId: string) {
+    await emitAck('message:delete', { conversationId, messageId });
+  },
+  async forwardMessage(fromConversationId: string, messageId: string, toConversationId: string) {
+    await emitAck('message:forward', { fromConversationId, messageId, toConversationId });
+  },
+  async react(conversationId: string, messageId: string, emoji: string) {
+    await emitAck('message:react', { conversationId, messageId, emoji });
+  },
+  async markRead(conversationId: string) {
+    await emitAck('message:read', conversationId);
+  },
+  sendTyping(conversationId: string, composing: boolean) {
+    if (socket?.connected) socket.emit('presence:typing', { conversationId, composing });
   },
   subscribeContacts(listener: () => void) {
     contactSubscribers.add(listener);

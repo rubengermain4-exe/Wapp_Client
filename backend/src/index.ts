@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
-import { Server } from 'socket.io';
-import { WhatsAppSession } from './whatsappSession.js';
+import { randomUUID } from 'node:crypto';
+import { Server, type Socket } from 'socket.io';
+import { MAX_MEDIA_SIZE, WhatsAppSession } from './whatsappSession.js';
 
 process.umask(0o077);
 const host = '127.0.0.1';
@@ -11,8 +12,7 @@ const allowedOrigins = new Set([...defaultOrigins, ...(process.env.WAPP_ALLOWED_
 const httpServer = createServer((request, response) => {
   if (request.method === 'GET' && request.url === '/health') {
     response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    response.end(JSON.stringify({ ok: true, service: 'wapp-local-backend' }));
-    return;
+    response.end(JSON.stringify({ ok: true, service: 'wapp-local-backend' })); return;
   }
   response.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   response.end(JSON.stringify({ error: 'not_found' }));
@@ -23,30 +23,105 @@ const io = new Server(httpServer, {
     const origin = request.headers.origin;
     callback(null, typeof origin === 'string' && allowedOrigins.has(origin));
   },
-  maxHttpBufferSize: 64 * 1024,
+  maxHttpBufferSize: 20 * 1024 * 1024,
 });
 const session = new WhatsAppSession(io);
-io.on('connection', (client) => {
+type Ack<T extends object = {}> = (result: { ok: boolean; error?: string } & Partial<T>) => void;
+type UploadState = { conversationId: string; fileName: string; mimeType: string; size: number; caption: string; voice: boolean; bytes: number; chunks: Buffer[] };
+function record(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
+function fail(acknowledge: Ack | undefined, error: unknown, fallback: string) {
+  acknowledge?.({ ok: false, error: error instanceof Error ? error.message : fallback });
+}
+const uploads = new Map<string, Map<string, UploadState>>();
+
+io.on('connection', (client: Socket) => {
   client.on('session:get', () => session.sendSnapshot(client));
   client.on('chats:get', () => session.sendSnapshot(client));
   client.on('messages:get', (conversationId: unknown) => { if (typeof conversationId === 'string') session.sendMessages(client, conversationId); });
-  client.on('message:send', async (payload: unknown, acknowledge?: (result: { ok: boolean; error?: string }) => void) => {
-    const data = payload && typeof payload === 'object' ? payload as { conversationId?: unknown; text?: unknown } : {};
-    if (typeof data.conversationId !== 'string' || typeof data.text !== 'string') { acknowledge?.({ ok: false, error: 'Données de message invalides.' }); return; }
-    try { await session.sendText(data.conversationId, data.text); acknowledge?.({ ok: true }); }
-    catch (error) { acknowledge?.({ ok: false, error: error instanceof Error ? error.message : 'Échec de l’envoi du message.' }); }
+  client.on('message:send', async (payload: unknown, acknowledge?: Ack) => {
+    const data = record(payload);
+    if (typeof data.conversationId !== 'string' || typeof data.text !== 'string' || (data.replyToId !== undefined && typeof data.replyToId !== 'string')) { acknowledge?.({ ok: false, error: 'Données de message invalides.' }); return; }
+    try { await session.sendText(data.conversationId, data.text, data.replyToId as string | undefined); acknowledge?.({ ok: true }); }
+    catch (error) { fail(acknowledge, error, 'Échec de l’envoi du message.'); }
   });
-  client.on('session:pair-by-phone', async (phoneNumber: unknown, acknowledge?: (result: { ok: boolean; code?: string; error?: string }) => void) => {
-    if (typeof phoneNumber !== 'string') { acknowledge?.({ ok: false, error: 'Numéro de téléphone invalide.' }); return; }
-    try {
-      const code = await session.requestPairingCode(phoneNumber);
-      acknowledge?.({ ok: true, code });
-    } catch (error) {
-      acknowledge?.({ ok: false, error: error instanceof Error ? error.message : 'Échec de la génération du code.' });
+  client.on('media:start', (payload: unknown, acknowledge?: Ack<{ uploadId?: string; chunkSize?: number }>) => {
+    const data = record(payload);
+    if (typeof data.conversationId !== 'string' || typeof data.fileName !== 'string' || typeof data.mimeType !== 'string' || typeof data.size !== 'number' || !Number.isInteger(data.size) || data.size < 1 || data.size > MAX_MEDIA_SIZE) {
+      acknowledge?.({ ok: false, error: 'Fichier invalide. La taille maximale est de 15 Mo.' }); return;
     }
+    const id = randomUUID();
+    const state: UploadState = { conversationId: data.conversationId, fileName: data.fileName.slice(0, 180), mimeType: data.mimeType.slice(0, 150), size: data.size, caption: typeof data.caption === 'string' ? data.caption.slice(0, 4000) : '', voice: data.voice === true, bytes: 0, chunks: [] };
+    const socketUploads = uploads.get(client.id) ?? new Map<string, UploadState>();
+    socketUploads.set(id, state); uploads.set(client.id, socketUploads);
+    acknowledge?.({ ok: true, uploadId: id, chunkSize: 256 * 1024 });
+  });
+  client.on('media:chunk', (payload: unknown, acknowledge?: Ack<{ received: number; total: number }>) => {
+    const data = record(payload); const uploadId = data.uploadId;
+    if (typeof uploadId !== 'string') { acknowledge?.({ ok: false, error: 'Identifiant de transfert invalide.' }); return; }
+    const state = uploads.get(client.id)?.get(uploadId);
+    const chunkValue = data.chunk;
+    const chunk = Buffer.isBuffer(chunkValue) ? chunkValue : chunkValue instanceof Uint8Array ? Buffer.from(chunkValue) : undefined;
+    if (!state || !chunk || chunk.length < 1 || chunk.length > 256 * 1024 || state.bytes + chunk.length > state.size) { acknowledge?.({ ok: false, error: 'Bloc de transfert invalide ou expiré.' }); return; }
+    state.chunks.push(chunk); state.bytes += chunk.length;
+    acknowledge?.({ ok: true, received: state.bytes, total: state.size });
+  });
+  client.on('media:finish', async (payload: unknown, acknowledge?: Ack) => {
+    const data = record(payload); const uploadId = data.uploadId;
+    if (typeof uploadId !== 'string') { acknowledge?.({ ok: false, error: 'Identifiant de transfert invalide.' }); return; }
+    const socketUploads = uploads.get(client.id); const state = socketUploads?.get(uploadId);
+    if (!state || state.bytes !== state.size) { acknowledge?.({ ok: false, error: 'Transfert incomplet. Réessayez l’envoi.' }); return; }
+    socketUploads?.delete(uploadId);
+    try { await session.sendMedia(state.conversationId, state.fileName, state.mimeType, Buffer.concat(state.chunks, state.size), state.caption, state.voice); acknowledge?.({ ok: true }); }
+    catch (error) { fail(acknowledge, error, 'WhatsApp n’a pas pu envoyer la pièce jointe.'); }
+    finally { state.chunks.length = 0; }
+  });
+  client.on('media:abort', (uploadId: unknown) => { if (typeof uploadId === 'string') uploads.get(client.id)?.delete(uploadId); });
+  client.on('media:get', async (payload: unknown, acknowledge?: Ack<{ data?: Buffer; name?: string; mimeType?: string }>) => {
+    const data = record(payload);
+    if (typeof data.conversationId !== 'string' || typeof data.messageId !== 'string') { acknowledge?.({ ok: false, error: 'Demande de média invalide.' }); return; }
+    try { const media = await session.getMedia(data.conversationId, data.messageId); acknowledge?.({ ok: true, ...media }); }
+    catch (error) { fail(acknowledge, error, 'Le téléchargement du média a échoué.'); }
+  });
+  client.on('message:delete', async (payload: unknown, acknowledge?: Ack) => {
+    const data = record(payload);
+    if (typeof data.conversationId !== 'string' || typeof data.messageId !== 'string') { acknowledge?.({ ok: false, error: 'Demande de suppression invalide.' }); return; }
+    try { await session.deleteMessage(data.conversationId, data.messageId); acknowledge?.({ ok: true }); }
+    catch (error) { fail(acknowledge, error, 'WhatsApp n’a pas permis la suppression.'); }
+  });
+  client.on('message:forward', async (payload: unknown, acknowledge?: Ack) => {
+    const data = record(payload);
+    if (typeof data.fromConversationId !== 'string' || typeof data.messageId !== 'string' || typeof data.toConversationId !== 'string') { acknowledge?.({ ok: false, error: 'Demande de transfert invalide.' }); return; }
+    try { await session.forwardMessage(data.fromConversationId, data.messageId, data.toConversationId); acknowledge?.({ ok: true }); }
+    catch (error) { fail(acknowledge, error, 'WhatsApp n’a pas permis le transfert.'); }
+  });
+  client.on('message:react', async (payload: unknown, acknowledge?: Ack) => {
+    const data = record(payload);
+    if (typeof data.conversationId !== 'string' || typeof data.messageId !== 'string' || typeof data.emoji !== 'string') { acknowledge?.({ ok: false, error: 'Réaction invalide.' }); return; }
+    try { await session.react(data.conversationId, data.messageId, data.emoji); acknowledge?.({ ok: true }); }
+    catch (error) { fail(acknowledge, error, 'WhatsApp n’a pas permis cette réaction.'); }
+  });
+  client.on('message:read', async (conversationId: unknown, acknowledge?: Ack) => {
+    if (typeof conversationId !== 'string') { acknowledge?.({ ok: false, error: 'Conversation invalide.' }); return; }
+    try { await session.markRead(conversationId); acknowledge?.({ ok: true }); }
+    catch (error) { fail(acknowledge, error, 'Les messages n’ont pas pu être marqués comme lus.'); }
+  });
+  client.on('presence:typing', async (payload: unknown) => {
+    const data = record(payload);
+    if (typeof data.conversationId !== 'string' || typeof data.composing !== 'boolean') return;
+    try { await session.sendTyping(data.conversationId, data.composing); } catch { /* typing best-effort, pas de simulation d’état */ }
+  });
+  client.on('presence:subscribe', async (conversationId: unknown) => {
+    if (typeof conversationId !== 'string') return;
+    try { await session.subscribePresence(conversationId); } catch { /* disponibilité soumise aux réglages WhatsApp du correspondant */ }
+  });
+  client.on('session:pair-by-phone', async (phoneNumber: unknown, acknowledge?: Ack<{ code?: string }>) => {
+    if (typeof phoneNumber !== 'string') { acknowledge?.({ ok: false, error: 'Numéro de téléphone invalide.' }); return; }
+    try { const code = await session.requestPairingCode(phoneNumber); acknowledge?.({ ok: true, code }); }
+    catch (error) { fail(acknowledge, error, 'Échec de la génération du code.'); }
   });
   client.on('session:start', () => { void session.start(); });
   client.on('session:logout', () => { void session.logout().catch(() => client.emit('session:error', { message: 'La déconnexion locale a échoué.' })); });
+  client.on('disconnect', () => { uploads.delete(client.id); });
 });
 httpServer.listen(port, host, () => {
   console.info(`WApp local backend listening on http://${host}:${port}`);

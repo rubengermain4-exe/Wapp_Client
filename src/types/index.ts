@@ -32,6 +32,7 @@ export interface Conversation {
   isGroup: boolean;
   unread: number;
   online?: boolean;
+  presence?: 'available' | 'composing' | 'recording' | 'unavailable';
   about?: string;
 }
 
@@ -39,6 +40,13 @@ export interface Attachment {
   name: string;
   mimeType: string;
   size: number;
+  mediaId?: string;
+}
+
+export interface MessageReaction {
+  emoji: string;
+  author: string;
+  mine: boolean;
 }
 
 export interface Message {
@@ -49,6 +57,11 @@ export interface Message {
   mine: boolean;
   author?: string;
   attachment?: Attachment;
+  status?: 'sent' | 'delivered' | 'read';
+  quoted?: { id: string; text: string; author?: string };
+  reactions?: MessageReaction[];
+  forwarded?: boolean;
+  deleted?: boolean;
 }
 
 export interface ConversationSummary extends Conversation {
