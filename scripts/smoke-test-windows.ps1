@@ -29,26 +29,22 @@ if ($Phase -eq "sidecar") {
     New-Item -ItemType Directory -Path $tempDataDir -Force | Out-Null
 
     $shutdownToken = ([guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N"))
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $sidecarPath
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.CreateNoWindow = $true
-    $psi.EnvironmentVariables["WAPP_PORT"] = "3299"
-    $psi.EnvironmentVariables["WAPP_DATA_DIR"] = $tempDataDir
-    $psi.EnvironmentVariables["WAPP_SUPERVISED"] = "1"
-    $psi.EnvironmentVariables["WAPP_SHUTDOWN_TOKEN"] = $shutdownToken
+    $outLog = Join-Path $tempDataDir "sidecar-stdout.log"
+    $errLog = Join-Path $tempDataDir "sidecar-stderr.log"
 
-    $proc = New-Object System.Diagnostics.Process
-    $proc.StartInfo = $psi
+    $env:WAPP_PORT = "3299"
+    $env:WAPP_DATA_DIR = $tempDataDir
+    $env:WAPP_SUPERVISED = "1"
+    $env:WAPP_SHUTDOWN_TOKEN = $shutdownToken
 
+    $proc = $null
     try {
-        [void]$proc.Start()
+        $proc = Start-Process -FilePath $sidecarPath -NoNewWindow -PassThru `
+            -RedirectStandardOutput $outLog -RedirectStandardError $errLog
         $healthy = $false
         for ($i = 0; $i -lt 30; $i++) {
             if ($proc.HasExited) {
-                $stderr = $proc.StandardError.ReadToEnd()
+                $stderr = if (Test-Path $errLog) { Get-Content $errLog -Raw } else { "" }
                 throw "Sidecar exited prematurely (code $($proc.ExitCode)). Stderr: $stderr"
             }
             try {
@@ -112,17 +108,18 @@ if ($Phase -eq "sidecar") {
             throw "Unexpected /__shutdown response"
         }
         if (-not $proc.WaitForExit(8000)) {
-            $errOut = ""
-            try { $proc.Kill(); $errOut = $proc.StandardError.ReadToEnd() } catch {}
-            throw "Sidecar did not exit cleanly within 8s after /__shutdown. Stderr: $errOut"
+            $outTxt = if (Test-Path $outLog) { Get-Content $outLog -Raw } else { "" }
+            $errTxt = if (Test-Path $errLog) { Get-Content $errLog -Raw } else { "" }
+            throw "Sidecar did not exit cleanly within 8s after /__shutdown. Stdout: $outTxt | Stderr: $errTxt"
         }
         if ($proc.ExitCode -ne 0) {
             throw "Sidecar exited with non-zero code: $($proc.ExitCode)"
         }
         Write-Host "[OK] Supervised sidecar exited cleanly (code 0)"
     } finally {
+        Remove-Item Env:WAPP_PORT, Env:WAPP_DATA_DIR, Env:WAPP_SUPERVISED, Env:WAPP_SHUTDOWN_TOKEN -ErrorAction SilentlyContinue
         if ($proc -and -not $proc.HasExited) {
-            $proc.Kill()
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         }
         Remove-Item -LiteralPath $tempDataDir -Recurse -Force -ErrorAction SilentlyContinue
     }

@@ -151,6 +151,7 @@ function shutdown() {
   closing = true;
   void session.shutdown().finally(() => {
     const forceExit = setTimeout(() => process.exit(0), 1500);
+    httpServer.closeAllConnections?.();
     io.close(() => { clearTimeout(forceExit); process.exit(0); });
   });
 }
