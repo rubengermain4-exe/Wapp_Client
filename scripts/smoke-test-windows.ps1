@@ -150,8 +150,8 @@ if ($Phase -eq "release") {
     } finally {
         $zip.Dispose()
     }
-    $expectedZipEntries = @("WApp.exe", "wapp-backend.exe")
-    if (($zipEntries -join ",") -ne ($expectedZipEntries -join ",")) {
+    $expectedZipEntries = (@("WApp.exe", "wapp-backend.exe") | Sort-Object)
+    if (($zipEntries -join ",") -cne ($expectedZipEntries -join ",")) {
         throw "Unexpected entries inside WApp-Portable-x64.zip: $($zipEntries -join ', '). Expected strictly flat: $($expectedZipEntries -join ', ')"
     }
     $zipInfo = Get-Item -LiteralPath $portableZip
