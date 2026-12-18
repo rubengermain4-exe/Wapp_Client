@@ -125,6 +125,7 @@ jobs:
 
           npx tauri build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.updater.conf.json
 
+      # Prepare installer, portable archive and updater metadata
       - name: Stage release assets
         run: |
           $releaseDir = "src-tauri\target\x86_64-pc-windows-msvc\release"
@@ -145,35 +146,28 @@ jobs:
 
           Copy-Item -LiteralPath (Join-Path $releaseDir "WApp.exe") -Destination $portableStage
 
-          # Tauri's externalBin source is built in src-tauri/binaries.
-          # Copy it beside WApp.exe for the flat portable archive.
           $sidecarSource = "src-tauri\binaries\wapp-backend-x86_64-pc-windows-msvc.exe"
+
           if (-not (Test-Path -LiteralPath $sidecarSource)) {
             throw "Built sidecar not found: $sidecarSource"
           }
+
           Copy-Item -LiteralPath $sidecarSource -Destination (Join-Path $portableStage "wapp-backend.exe")
 
           Compress-Archive -Path "$portableStage\WApp.exe", "$portableStage\wapp-backend.exe" `
             -DestinationPath (Join-Path $assetsDir "WApp-Portable-x64.zip") -CompressionLevel Optimal -Force
 
-          # Additional signed updater assets for version releases.
-          # Tauri v2 updates Windows NSIS installations from the .nsis.zip archive.
+          # Tauri v2 signs the NSIS setup.exe when createUpdaterArtifacts is true.
           if ("${{ github.ref }}" -match '^refs/tags/v') {
-            $updaterBundle = Get-ChildItem -Path $nsisDir -Filter "*-setup.nsis.zip" | Select-Object -First 1
+            $signaturePath = "$($nsisInstaller.FullName).sig"
 
-            if (-not $updaterBundle) {
-              throw "Tauri NSIS updater bundle (*.nsis.zip) not found in $nsisDir"
-            }
-
-            $signaturePath = "$($updaterBundle.FullName).sig"
             if (-not (Test-Path -LiteralPath $signaturePath)) {
               throw "Updater signature not found: $signaturePath"
             }
 
             $signature = (Get-Content -Path $signaturePath -Raw).Trim()
-            $updaterAssetName = "WApp-Setup-x64.nsis.zip"
-            Copy-Item -LiteralPath $updaterBundle.FullName -Destination (Join-Path $assetsDir $updaterAssetName)
-            Copy-Item -LiteralPath $signaturePath -Destination (Join-Path $assetsDir "${updaterAssetName}.sig")
+
+            Copy-Item -LiteralPath $signaturePath -Destination (Join-Path $assetsDir "WApp-Setup-x64.exe.sig")
 
             $version = "${{ steps.version.outputs.app_version }}"
             $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -185,7 +179,7 @@ jobs:
               platforms = @{
                 "windows-x86_64" = @{
                   signature = $signature
-                  url = "https://github.com/rubengermain4-exe/Wapp_Client/releases/latest/download/$updaterAssetName"
+                  url = "https://github.com/rubengermain4-exe/Wapp_Client/releases/latest/download/WApp-Setup-x64.exe"
                 }
               }
             }
@@ -215,6 +209,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Publish all updater files to GitHub Releases
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -222,7 +217,6 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/WApp-Setup-x64.exe
+            release-assets/WApp-Setup-x64.exe.sig
             release-assets/WApp-Portable-x64.zip
-            release-assets/WApp-Setup-x64.nsis.zip
-            release-assets/WApp-Setup-x64.nsis.zip.sig
             release-assets/latest.json
