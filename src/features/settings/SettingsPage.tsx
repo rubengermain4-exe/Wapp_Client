@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
-import { isTauri } from '@tauri-apps/api/core';
+import { isTauri, invoke } from '@tauri-apps/api/core';
 import PageHeading from '../../components/PageHeading';
 import { getLocalPreferences, saveLocalPreferences } from '../../services/localPreferences';
 import type { LocalPreferences } from '../../types';
@@ -21,6 +21,9 @@ export default function SettingsPage() {
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<any>(null);
+  const [storage, setStorage] = useState<StorageStats | null>(null);
+  const [storageError, setStorageError] = useState('');
+  const [clearingCache, setClearingCache] = useState(false);
 
   function update(next: LocalPreferences) {
     setSettings(next);
@@ -35,6 +38,41 @@ export default function SettingsPage() {
       behavior: 'smooth',
       block: 'start'
     });
+  }
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void refreshStorage();
+  }, []);
+
+  async function refreshStorage() {
+    try {
+      const result = await invoke<StorageStats>('storage_get_stats');
+      setStorage(result);
+      setStorageError('');
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function clearStorageCache() {
+    setClearingCache(true);
+    try {
+      await invoke('storage_clear_cache');
+      await refreshStorage();
+      setSaved('Cache local supprimé.');
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setClearingCache(false);
+    }
+  }
+
+  function formatBytes(bytes: number) {
+    if (bytes < 1024) return `${bytes} o`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} Go`;
   }
 
   useEffect(() => {
@@ -143,6 +181,7 @@ export default function SettingsPage() {
           <button type="button" onClick={() => jumpTo('notifications')}><Bell size={16}/>Notifications</button>
           <button type="button" onClick={() => jumpTo('confidentialite')}><LockKeyhole size={16}/>Confidentialité</button>
           <button type="button" onClick={() => jumpTo('preferences')}><Languages size={16}/>Préférences</button>
+          <button type="button" onClick={() => jumpTo('stockage')}><LockKeyhole size={16}/>Stockage local</button>
           <button type="button" onClick={() => jumpTo('updates')}><Rocket size={16}/>Mises à jour</button>
         </nav>
 
@@ -204,6 +243,38 @@ export default function SettingsPage() {
               <span><strong>Langue</strong><small>L’interface de cette version est en français.</small></span>
               <span className="language-value">Français</span>
             </div>
+          </section>
+
+          <section className="settings-card" id="stockage">
+            <div className="settings-card-heading">
+              <span className="settings-section-icon"><LockKeyhole size={18}/></span>
+              <div><h2>Stockage local WApp</h2><p>Espace de données local de l’application sur cet ordinateur.</p></div>
+            </div>
+            {!isTauri() ? (
+              <UnavailableNotice>Le gestionnaire de stockage est disponible dans l’application WApp Desktop.</UnavailableNotice>
+            ) : storage ? (
+              <>
+                <div className="storage-overview">
+                  <div className="storage-overview-top"><strong>{formatBytes(storage.usedBytes)}</strong><span>sur {formatBytes(storage.limitBytes)}</span></div>
+                  <div className="storage-meter"><i style={{ width: `${Math.min(100, storage.usedBytes / storage.limitBytes * 100)}%` }}/></div>
+                  <small>{Math.max(0, 100 - storage.usedBytes / storage.limitBytes * 100).toFixed(1)} % disponibles · {storage.files} fichiers</small>
+                </div>
+                <div className="storage-breakdown">
+                  <div><span>Photos, vidéos, audio et documents</span><strong>{formatBytes(storage.mediaBytes)}</strong></div>
+                  <div><span>Base de données</span><strong>{formatBytes(storage.databaseBytes)}</strong></div>
+                  <div><span>Cache système</span><strong>{formatBytes(storage.cacheBytes)}</strong></div>
+                </div>
+                <div className="storage-path"><small>Emplacement du stockage</small><code>{storage.root}</code></div>
+                <div className="update-actions">
+                  <button type="button" className="update-button" onClick={() => void refreshStorage()}><RefreshCw size={15}/>Actualiser</button>
+                  <button type="button" className="update-button secondary" onClick={() => void clearStorageCache()} disabled={clearingCache}><Download size={15}/>{clearingCache ? 'Nettoyage...' : 'Vider le cache'}</button>
+                </div>
+              </>
+            ) : (
+              <div className="settings-unavailable"><AlertCircle size={16}/><span><strong>{storageError ? 'Erreur de stockage' : 'Initialisation'}</strong><small>{storageError || 'Initialisation du dossier local...'}</small></span></div>
+            )}
+            {storageError && storage && <div className="settings-unavailable"><AlertCircle size={16}/><span><strong>Attention</strong><small>{storageError}</small></span></div>}
+            <div className="storage-security-note"><LockKeyhole size={15}/><span>Cette première intégration prépare les dossiers et le quota local. Le chiffrement persistant des messages et contacts ainsi que le téléchargement automatique en arrière-plan ne sont pas encore activés.</span></div>
           </section>
 
           <section className="settings-card" id="updates">
@@ -279,3 +350,5 @@ function AvatarPreview({ name }: { name: string }) {
   const initials = name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('') || 'UL';
   return <span className="settings-avatar">{initials.toUpperCase()}</span>;
 }
+
+ type StorageStats = { root: string; limitBytes: number; usedBytes: number; mediaBytes: number; databaseBytes: number; cacheBytes: number; files: number };
