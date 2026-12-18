@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Server, type Socket } from 'socket.io';
-import { MAX_MEDIA_SIZE, WhatsAppSession, type ContactSyncSummary } from './whatsappSession.js';
+import { MAX_MEDIA_SIZE, WhatsAppSession } from './whatsappSession.js';
 
 process.umask(0o077);
 const host = '127.0.0.1';
@@ -131,9 +131,15 @@ io.on('connection', (client: Socket) => {
     if (typeof conversationId !== 'string') return;
     try { await session.subscribePresence(conversationId); } catch { /* disponibilité soumise aux réglages WhatsApp du correspondant */ }
   });
-  client.on('contacts:sync', async (_payload: unknown, acknowledge?: Ack<{ summary: ContactSyncSummary }>) => {
-    try { const summary = await session.syncContacts(); acknowledge?.({ ok: true, summary }); }
-    catch (error) { fail(acknowledge, error, 'La synchronisation des contacts a échoué.'); }
+  client.on('contacts:sync', (_payload: unknown, acknowledge?: Ack<{ started: boolean }>) => {
+    // Accusé de réception immédiat : la synchronisation peut durer longtemps
+    // (résolution des numéros et récupération des photos).
+    acknowledge?.({ ok: true, started: true });
+    void session.syncContacts()
+      .then((summary) => client.emit('contacts:sync-complete', { summary }))
+      .catch((error: unknown) => client.emit('contacts:sync-failed', {
+        error: error instanceof Error ? error.message : 'La synchronisation des contacts a échoué.',
+      }));
   });
   client.on('session:pair-by-phone', async (phoneNumber: unknown, acknowledge?: Ack<{ code?: string }>) => {
     if (typeof phoneNumber !== 'string') { acknowledge?.({ ok: false, error: 'Numéro de téléphone invalide.' }); return; }

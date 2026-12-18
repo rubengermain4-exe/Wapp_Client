@@ -164,6 +164,15 @@ export const connectionClient = {
         if (data.phase !== 'addressbook' && data.phase !== 'details' && data.phase !== 'pictures') return;
         setContactSync({ running: true, phase: data.phase, done: typeof data.done === 'number' ? data.done : 0, total: typeof data.total === 'number' ? data.total : 0 });
       });
+      socket.on('contacts:sync-complete', (payload: unknown) => {
+        if (!payload || typeof payload !== 'object') return;
+        const data = payload as { summary?: ContactSyncSummary };
+        setContactSync({ ...idleContactSync, summary: data.summary });
+      });
+      socket.on('contacts:sync-failed', (payload: unknown) => {
+        const data = payload && typeof payload === 'object' ? payload as { error?: unknown } : {};
+        setContactSync({ ...idleContactSync, error: typeof data.error === 'string' ? data.error : 'La synchronisation des contacts a échoué.' });
+      });
       socket.on('session:state', (payload: unknown) => {
         if (!payload || typeof payload !== 'object') return;
         const data = payload as { status?: unknown; error?: unknown };
@@ -256,8 +265,9 @@ export const connectionClient = {
     if (contactSync.running) return;
     setContactSync({ running: true, phase: 'addressbook', done: 0, total: 0 });
     try {
-      const response = await emitAck<{ summary?: ContactSyncSummary }>('contacts:sync', {}, 600_000);
-      setContactSync({ ...idleContactSync, summary: response.summary });
+      // Le backend confirme seulement le démarrage. La fin arrive via
+      // contacts:sync-complete / contacts:sync-failed, sans bloquer l'ACK Socket.IO.
+      await emitAck<{ started?: boolean }>('contacts:sync', {}, 10_000);
     } catch (error) {
       setContactSync({ ...idleContactSync, error: error instanceof Error ? error.message : 'La synchronisation des contacts a échoué.' });
     }

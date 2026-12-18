@@ -41,6 +41,7 @@ const MAX_MESSAGES_PER_CHAT = 500;
 const PICTURE_CONCURRENCY = 3;
 const PICTURE_GAP_MS = 150;
 const STATUS_BATCH_SIZE = 20;
+const ADDRESSBOOK_REFRESH_TIMEOUT_MS = 20_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 export const MAX_MEDIA_SIZE = 15 * 1024 * 1024;
 
@@ -140,6 +141,7 @@ export class WhatsAppSession {
   private pictureWorkers = 0;
   private emitTimer: NodeJS.Timeout | undefined;
   private contactSync: Promise<ContactSyncSummary> | undefined;
+  private addressBookResync: Promise<void> | undefined;
 
   constructor(private readonly io: Server) {}
 
@@ -546,17 +548,43 @@ export class WhatsAppSession {
   private reportSyncProgress(phase: 'addressbook' | 'details' | 'pictures', done = 0, total = 0) {
     this.io.emit('contacts:sync-progress', { phase, done, total });
   }
+  /**
+   * WhatsApp peut ne jamais terminer une resynchronisation App State (réseau lent,
+   * réponse absente ou collection non disponible). On borne l'attente et on continue
+   * avec les contacts déjà reçus par contacts.upsert / messaging-history.set.
+   *
+   * Une resynchronisation encore en cours n'est pas relancée en parallèle.
+   */
+  private async refreshAddressBook(socket: WhatsAppSocket): Promise<boolean> {
+    if (this.addressBookResync) return false;
+
+    const refresh = socket.resyncAppState(['critical_unblock_low'], false);
+    this.addressBookResync = refresh;
+    void refresh.then(
+      () => { if (this.addressBookResync === refresh) this.addressBookResync = undefined; },
+      () => { if (this.addressBookResync === refresh) this.addressBookResync = undefined; },
+    );
+
+    let timeout: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<false>((resolve) => {
+      timeout = setTimeout(() => resolve(false), ADDRESSBOOK_REFRESH_TIMEOUT_MS);
+      timeout.unref();
+    });
+
+    try {
+      return await Promise.race([refresh.then(() => true as const, () => false as const), timedOut]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  }
+
   private async runContactSync(socket: WhatsAppSocket): Promise<ContactSyncSummary> {
     const before = this.contactList().length;
 
     // 1. Carnet d'adresses. WhatsApp ne renvoie que les changements récents tant qu'une version locale existe :
     // on efface la version de la collection des contacts pour obtenir le carnet complet.
     this.reportSyncProgress('addressbook');
-    let addressBookRefreshed = true;
-    try {
-      await socket.authState.keys.set({ 'app-state-sync-version': { critical_unblock_low: null } });
-      await socket.resyncAppState(['critical_unblock_low'], false);
-    } catch { addressBookRefreshed = false; }
+    const addressBookRefreshed = await this.refreshAddressBook(socket);
     this.assertStillConnected(socket);
 
     // 2. Numéro des contacts connus uniquement par leur identifiant LID.
