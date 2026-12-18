@@ -59,7 +59,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "untrusted comment: minisign public key: FE323E057AA7A5D3\nRWTTpad6BT4y/iYzo2DPlQYmAdpgH0FWDh8XDkf2HYQ8UcJWpkmjZgKJ",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZFMzIzRTA1N0FBN0E1RDMKUldUVHBhZDZCVDR5L2lZem8yRFBsUVltQWRwZ0gwRldEaDhYRGtmMkhZUThVY0pXcGttalpnS0o=",
       "endpoints": [
         "https://github.com/rubengermain4-exe/Wapp_Client/releases/latest/download/latest.json"
       ]

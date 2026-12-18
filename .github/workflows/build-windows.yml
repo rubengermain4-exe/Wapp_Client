@@ -157,8 +157,7 @@ jobs:
             -DestinationPath (Join-Path $assetsDir "WApp-Portable-x64.zip") -CompressionLevel Optimal -Force
 
           # Additional signed updater assets for version releases.
-          # Tauri v2 updates Windows NSIS installations from the .nsis.zip
-          # archive, not directly from the ordinary setup.exe installer.
+          # Tauri v2 updates Windows NSIS installations from the .nsis.zip archive.
           if ("${{ github.ref }}" -match '^refs/tags/v') {
             $updaterBundle = Get-ChildItem -Path $nsisDir -Filter "*-setup.nsis.zip" | Select-Object -First 1
 
@@ -223,6 +222,7 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/WApp-Setup-x64.exe
-            release-assets/WApp-Setup-x64.exe.sig
             release-assets/WApp-Portable-x64.zip
+            release-assets/WApp-Setup-x64.nsis.zip
+            release-assets/WApp-Setup-x64.nsis.zip.sig
             release-assets/latest.json
