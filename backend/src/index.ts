@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { Server, type Socket } from 'socket.io';
-import { MAX_MEDIA_SIZE, WhatsAppSession } from './whatsappSession.js';
+import { MAX_MEDIA_SIZE, WhatsAppSession, type ContactSyncSummary } from './whatsappSession.js';
 
 process.umask(0o077);
 const host = '127.0.0.1';
@@ -130,6 +130,10 @@ io.on('connection', (client: Socket) => {
   client.on('presence:subscribe', async (conversationId: unknown) => {
     if (typeof conversationId !== 'string') return;
     try { await session.subscribePresence(conversationId); } catch { /* disponibilité soumise aux réglages WhatsApp du correspondant */ }
+  });
+  client.on('contacts:sync', async (_payload: unknown, acknowledge?: Ack<{ summary: ContactSyncSummary }>) => {
+    try { const summary = await session.syncContacts(); acknowledge?.({ ok: true, summary }); }
+    catch (error) { fail(acknowledge, error, 'La synchronisation des contacts a échoué.'); }
   });
   client.on('session:pair-by-phone', async (phoneNumber: unknown, acknowledge?: Ack<{ code?: string }>) => {
     if (typeof phoneNumber !== 'string') { acknowledge?.({ ok: false, error: 'Numéro de téléphone invalide.' }); return; }

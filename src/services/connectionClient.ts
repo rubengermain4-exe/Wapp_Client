@@ -4,7 +4,19 @@ import type { ConversationSummary, Message } from '../types';
 import { isDesktopRuntime } from './desktopWindow';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
-export interface WhatsAppContact { id: string; name: string; phone: string; avatarUrl?: string; }
+export interface WhatsAppContact {
+  id: string;
+  name: string;
+  phone: string;
+  avatarUrl?: string;
+  about?: string;
+  pushName?: string;
+  saved?: boolean;
+  business?: boolean;
+}
+export interface ContactSyncSummary { total: number; saved: number; withPhoto: number; withAbout: number; added: number; addressBookRefreshed: boolean }
+export type ContactSyncPhase = 'addressbook' | 'details' | 'pictures';
+export interface ContactSyncState { running: boolean; phase?: ContactSyncPhase; done: number; total: number; summary?: ContactSyncSummary; error?: string }
 
 export interface ConnectionSnapshot {
   status: ConnectionStatus;
@@ -30,6 +42,13 @@ const conversationSubscribers = new Set<() => void>();
 const messagesByConversation = new Map<string, Message[]>();
 const messageSubscribers = new Set<() => void>();
 const emitContactsChange = () => contactSubscribers.forEach((subscriber) => subscriber());
+const idleContactSync: ContactSyncState = { running: false, done: 0, total: 0 };
+let contactSync: ContactSyncState = idleContactSync;
+const contactSyncSubscribers = new Set<() => void>();
+function setContactSync(next: ContactSyncState) {
+  contactSync = next;
+  contactSyncSubscribers.forEach((subscriber) => subscriber());
+}
 const emitConversationsChange = () => conversationSubscribers.forEach((subscriber) => subscriber());
 const emitMessagesChange = () => messageSubscribers.forEach((subscriber) => subscriber());
 const emitChange = () => subscribers.forEach((subscriber) => subscriber());
@@ -93,7 +112,10 @@ export const connectionClient = {
         socket?.emit('session:get');
         if (activeConversationId) { socket?.emit('messages:get', activeConversationId); socket?.emit('presence:subscribe', activeConversationId); }
       });
-      socket.on('disconnect', () => setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Connexion au backend local interrompue. Nouvelle tentative automatique…' }));
+      socket.on('disconnect', () => {
+        if (contactSync.running) setContactSync({ ...idleContactSync, error: 'La connexion au backend local a été interrompue pendant la synchronisation des contacts.' });
+        setSnapshot({ status: 'disconnected', backendAvailable: false, error: 'Connexion au backend local interrompue. Nouvelle tentative automatique…' });
+      });
       socket.on('connect_error', () => setSnapshot({
         status: 'disconnected',
         backendAvailable: false,
@@ -135,6 +157,12 @@ export const connectionClient = {
           && typeof (item as WhatsAppContact).name === 'string'
           && typeof (item as WhatsAppContact).phone === 'string');
         emitContactsChange();
+      });
+      socket.on('contacts:sync-progress', (payload: unknown) => {
+        if (!contactSync.running || !payload || typeof payload !== 'object') return;
+        const data = payload as { phase?: unknown; done?: unknown; total?: unknown };
+        if (data.phase !== 'addressbook' && data.phase !== 'details' && data.phase !== 'pictures') return;
+        setContactSync({ running: true, phase: data.phase, done: typeof data.done === 'number' ? data.done : 0, total: typeof data.total === 'number' ? data.total : 0 });
       });
       socket.on('session:state', (payload: unknown) => {
         if (!payload || typeof payload !== 'object') return;
@@ -216,6 +244,24 @@ export const connectionClient = {
     contactSubscribers.add(listener);
     return () => contactSubscribers.delete(listener);
   },
+  getContactSyncSnapshot: () => contactSync,
+  subscribeContactSync(listener: () => void) {
+    contactSyncSubscribers.add(listener);
+    return () => contactSyncSubscribers.delete(listener);
+  },
+  clearContactSyncNotice() {
+    if (!contactSync.running) setContactSync(idleContactSync);
+  },
+  async syncContacts() {
+    if (contactSync.running) return;
+    setContactSync({ running: true, phase: 'addressbook', done: 0, total: 0 });
+    try {
+      const response = await emitAck<{ summary?: ContactSyncSummary }>('contacts:sync', {}, 600_000);
+      setContactSync({ ...idleContactSync, summary: response.summary });
+    } catch (error) {
+      setContactSync({ ...idleContactSync, error: error instanceof Error ? error.message : 'La synchronisation des contacts a échoué.' });
+    }
+  },
   async pairByPhone(phoneNumber: string): Promise<string> {
     if (!socket?.connected) throw new Error('Le backend local ne répond pas encore.');
     return await new Promise<string>((resolve, reject) => {
@@ -261,6 +307,10 @@ export function useContactsSnapshot() {
   const state = useSyncExternalStore(connectionClient.subscribeContacts, connectionClient.getContactsSnapshot, connectionClient.getContactsSnapshot);
   useEffect(() => { connectionClient.connect(); }, []);
   return state;
+}
+
+export function useContactSyncState() {
+  return useSyncExternalStore(connectionClient.subscribeContactSync, connectionClient.getContactSyncSnapshot, connectionClient.getContactSyncSnapshot);
 }
 
 export function useConnectionSnapshot() {

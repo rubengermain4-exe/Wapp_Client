@@ -4,10 +4,12 @@ import makeWASocket, { DisconnectReason, WAMessageStatus, useMultiFileAuthState,
 import QRCode from 'qrcode';
 import type { Server, Socket } from 'socket.io';
 import { authDirectory, prepareAuthDirectory } from './paths.js';
+import { dedupeContacts, isContactJid, mergeContact, phoneFromJid, summarizeContacts, type ContactSyncSummary, type StoredContact, type WhatsAppContact } from './contacts.js';
+
+export type { ContactSyncSummary, WhatsAppContact } from './contacts.js';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
 interface PublicState { status: ConnectionStatus; error?: string }
-export interface WhatsAppContact { id: string; name: string; phone: string; avatarUrl?: string; }
 export interface WhatsAppReaction { emoji: string; author: string; mine: boolean }
 export interface WhatsAppMessage {
   id: string;
@@ -36,6 +38,10 @@ export interface WhatsAppConversation {
 type WhatsAppSocket = ReturnType<typeof makeWASocket>;
 const QR_LIFETIME_MS = 20_000;
 const MAX_MESSAGES_PER_CHAT = 500;
+const PICTURE_CONCURRENCY = 3;
+const PICTURE_GAP_MS = 150;
+const STATUS_BATCH_SIZE = 20;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 export const MAX_MEDIA_SIZE = 15 * 1024 * 1024;
 
 function disconnectCode(error: unknown) {
@@ -122,11 +128,18 @@ export class WhatsAppSession {
   private retryCount = 0;
   private shouldReconnect = false;
   private startPromise: Promise<void> | undefined;
-  private readonly contacts = new Map<string, WhatsAppContact>();
+  private readonly contacts = new Map<string, StoredContact>();
+  /** Autres identifiants (LID, numéro) d'un contact -> clé sous laquelle il est stocké. */
+  private readonly aliasIndex = new Map<string, string>();
   private readonly chats = new Map<string, WhatsAppConversation>();
   private readonly messages = new Map<string, Map<string, WhatsAppMessage>>();
   private readonly rawMessages = new Map<string, WAMessage>();
-  private readonly profilePictureRequests = new Set<string>();
+  private readonly pictureQueue: string[] = [];
+  private readonly pictureQueued = new Set<string>();
+  private readonly pictureDone = new Set<string>();
+  private pictureWorkers = 0;
+  private emitTimer: NodeJS.Timeout | undefined;
+  private contactSync: Promise<ContactSyncSummary> | undefined;
 
   constructor(private readonly io: Server) {}
 
@@ -153,7 +166,7 @@ export class WhatsAppSession {
   }
   sendSnapshot(client: Socket) {
     client.emit('session:state', this.publicState());
-    client.emit('contacts:snapshot', [...this.contacts.values()]);
+    client.emit('contacts:snapshot', this.contactList());
     this.emitChatsTo(client);
     if (this.qrDataUrl && this.qrExpiresAt && this.qrExpiresAt > Date.now()) {
       client.emit('session:qr', { dataUrl: this.qrDataUrl, expiresAt: this.qrExpiresAt });
@@ -229,24 +242,74 @@ export class WhatsAppSession {
     });
   }
 
-  private async loadProfilePicture(jid: string) {
-    if (!this.socket || this.profilePictureRequests.has(jid) || !validJid(jid)) return;
-    this.profilePictureRequests.add(jid);
-    const socket = this.socket;
-    try {
-      const url = await socket.profilePictureUrl(jid, 'image');
-      if (!url || this.socket !== socket) return;
-      const contact = this.contacts.get(jid);
-      if (contact) this.contacts.set(jid, { ...contact, avatarUrl: url });
-      const chat = this.chats.get(jid);
-      if (chat) this.chats.set(jid, { ...chat, avatarUrl: url });
-      this.io.emit('contacts:snapshot', [...this.contacts.values()]);
-      this.emitChats();
-    } catch {
-      // Le contact peut avoir masqué sa photo ou ne pas en posséder.
-    } finally {
-      this.profilePictureRequests.delete(jid);
+  private findContact(jid: string): StoredContact | undefined {
+    const direct = this.contacts.get(jid);
+    if (direct) return direct;
+    const owner = this.aliasIndex.get(jid);
+    return owner ? this.contacts.get(owner) : undefined;
+  }
+  private indexContact(contact: StoredContact) {
+    if (contact.lid && contact.lid !== contact.id) this.aliasIndex.set(contact.lid, contact.id);
+    const pn = contact.phone ? `${contact.phone}@s.whatsapp.net` : '';
+    if (pn && pn !== contact.id) this.aliasIndex.set(pn, contact.id);
+  }
+  private contactList(): WhatsAppContact[] { return dedupeContacts(this.contacts.values()); }
+  private emitContacts() { this.io.emit('contacts:snapshot', this.contactList()); }
+  /** Regroupe les mises à jour rapprochées (centaines de contacts) en un seul envoi. */
+  private scheduleEmit() {
+    if (this.emitTimer) return;
+    this.emitTimer = setTimeout(() => { this.emitTimer = undefined; this.emitContacts(); this.emitChats(); }, 300);
+    this.emitTimer.unref();
+  }
+  private clearData() {
+    this.contacts.clear(); this.aliasIndex.clear(); this.chats.clear(); this.messages.clear(); this.rawMessages.clear();
+    this.resetPictureQueue(); this.pictureDone.clear();
+  }
+
+  // Photos de profil : file d'attente limitée (3 requêtes en parallèle, pause entre chaque) pour ne pas
+  // inonder WhatsApp quand des centaines de contacts arrivent d'un coup.
+  private queuePicture(jid: string, force = false) {
+    if (!validJid(jid) || this.pictureQueued.has(jid) || (!force && this.pictureDone.has(jid))) return;
+    this.pictureQueued.add(jid); this.pictureQueue.push(jid); this.pumpPictures();
+  }
+  private resetPictureQueue() { this.pictureQueue.length = 0; this.pictureQueued.clear(); }
+  private pumpPictures() {
+    while (this.socket && this.pictureWorkers < PICTURE_CONCURRENCY && this.pictureQueue.length) {
+      const jid = this.pictureQueue.shift() as string;
+      this.pictureWorkers += 1;
+      void this.fetchPicture(jid).then((attempted) => {
+        const release = setTimeout(() => {
+          this.pictureWorkers -= 1; this.pictureQueued.delete(jid);
+          if (attempted) this.pictureDone.add(jid);
+          this.pumpPictures();
+        }, PICTURE_GAP_MS);
+        release.unref();
+      });
     }
+  }
+  private async fetchPicture(jid: string): Promise<boolean> {
+    const socket = this.socket;
+    if (!socket) return false;
+    try {
+      const url = await socket.profilePictureUrl(jid, 'preview');
+      if (this.socket !== socket) return false;
+      if (url) this.applyAvatar(jid, url);
+      return true;
+    } catch (error) {
+      if (this.socket !== socket) return false;
+      // Photo absente ou masquée : cas normal. Seule une limite de débit impose de ralentir.
+      if (/rate-overlimit|429/i.test(error instanceof Error ? error.message : '')) await sleep(8000);
+      return true;
+    }
+  }
+  private applyAvatar(jid: string, url: string) {
+    const contact = this.findContact(jid);
+    if (contact) this.contacts.set(contact.id, { ...contact, avatarUrl: url });
+    for (const id of new Set([jid, contact?.id, contact?.lid])) {
+      const chat = id ? this.chats.get(id) : undefined;
+      if (chat) this.chats.set(chat.id, { ...chat, avatarUrl: url });
+    }
+    this.scheduleEmit();
   }
 
   private upsertContacts(items: unknown) {
@@ -254,48 +317,36 @@ export class WhatsAppSession {
     let changed = false;
     for (const item of items) {
       const raw = asRecord(item);
-      if (typeof raw.id !== 'string' || !raw.id || raw.id.endsWith('@g.us') || raw.id === 'status@broadcast') continue;
-      const previous = this.contacts.get(raw.id);
-      const phonePart = raw.id.split('@')[0].split(':')[0];
-      const phone = raw.id.endsWith('@s.whatsapp.net') || raw.id.endsWith('@c.us') ? phonePart : (previous?.phone ?? '');
-      const candidate = [raw.name, raw.notify, raw.verifiedName].find((value) => typeof value === 'string' && value.trim());
-      const name = typeof candidate === 'string' ? candidate.trim() : (previous?.name || phone || 'Contact sans nom');
-      this.contacts.set(raw.id, { id: raw.id, name, phone, ...(previous?.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}) });
-      void this.loadProfilePicture(raw.id); changed = true;
+      if (typeof raw.id !== 'string' || !isContactJid(raw.id)) continue;
+      // Un contact connu sous son LID peut arriver sous son numéro (et inversement) : on complète la même fiche.
+      const candidates = [raw.id, this.aliasIndex.get(raw.id), typeof raw.lid === 'string' ? raw.lid : undefined, typeof raw.phoneNumber === 'string' ? raw.phoneNumber : undefined];
+      const key = candidates.find((candidate): candidate is string => !!candidate && this.contacts.has(candidate)) ?? raw.id;
+      const normalized = key === raw.id ? raw : { ...raw, id: key, ...(raw.id.endsWith('@lid') ? { lid: raw.id } : { phoneNumber: raw.id }) };
+      const next = mergeContact(this.contacts.get(key), normalized);
+      this.contacts.set(key, next); this.indexContact(next);
+      if (!next.avatarUrl || raw.imgUrl === 'changed') this.queuePicture(key, raw.imgUrl === 'changed');
+      changed = true;
     }
-    if (changed) { this.io.emit('contacts:snapshot', [...this.contacts.values()]); this.refreshChatNames(); }
+    if (changed) { this.refreshChatNames(); this.scheduleEmit(); }
   }
-  private updateContacts(items: unknown) {
-    if (!Array.isArray(items)) return;
-    for (const item of items) {
-      const raw = asRecord(item);
-      if (typeof raw.id !== 'string' || !raw.id) continue;
-      const previous = this.contacts.get(raw.id);
-      if (!previous) { this.upsertContacts([raw]); continue; }
-      const candidate = [raw.name, raw.notify, raw.verifiedName].find((value) => typeof value === 'string' && value.trim());
-      if (typeof candidate === 'string' && candidate.trim() !== previous.name) this.contacts.set(raw.id, { ...previous, name: candidate.trim() });
-      void this.loadProfilePicture(raw.id);
-    }
-    this.refreshChatNames();
-  }
+  private updateContacts(items: unknown) { this.upsertContacts(items); }
   private refreshChatNames() {
     for (const [id, chat] of this.chats) {
-      const contact = this.contacts.get(id);
-      if (contact && chat.name !== contact.name) this.chats.set(id, { ...chat, name: contact.name });
+      const contact = this.findContact(id);
+      if (contact && chat.name !== contact.name && (contact.saved || contact.pushName)) this.chats.set(id, { ...chat, name: contact.name });
     }
-    this.emitChats();
   }
   private upsertChats(items: unknown) {
     if (!Array.isArray(items)) return;
     for (const item of items) {
       const raw = asRecord(item);
       if (typeof raw.id !== 'string' || !raw.id || raw.id === 'status@broadcast') continue;
-      const previous = this.chats.get(raw.id); const contact = this.contacts.get(raw.id); const isGroup = raw.id.endsWith('@g.us');
+      const previous = this.chats.get(raw.id); const contact = this.findContact(raw.id); const isGroup = raw.id.endsWith('@g.us');
       const nameCandidate = [raw.name, contact?.name, previous?.name].find((value) => typeof value === 'string' && value.trim());
       const unread = typeof raw.unreadCount === 'number' ? raw.unreadCount : previous?.unread ?? 0;
       const chatTimestamp = raw.conversationTimestamp !== undefined ? timestamp(raw.conversationTimestamp) : previous?.timestamp ?? 0;
       this.chats.set(raw.id, { id: raw.id, name: typeof nameCandidate === 'string' ? nameCandidate : (isGroup ? 'Groupe WhatsApp' : raw.id.split('@')[0]), isGroup, unread, timestamp: chatTimestamp, ...(previous?.presence ? { presence: previous.presence } : {}), ...(previous?.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}), ...(previous?.lastMessage ? { lastMessage: previous.lastMessage } : {}) });
-      void this.loadProfilePicture(raw.id);
+      this.queuePicture(raw.id);
     }
     this.emitChats();
   }
@@ -326,11 +377,11 @@ export class WhatsAppSession {
       if (protocol.key) { const target = asRecord(protocol.key); if (typeof target.id === 'string') this.deleteByKey(typeof target.remoteJid === 'string' ? target.remoteJid : jid, target.id); continue; }
       const sentAt = timestamp(raw.messageTimestamp); const mine = key.fromMe === true;
       const participant = typeof key.participant === 'string' ? key.participant : '';
-      const contact = this.contacts.get(jid);
-      const author = mine ? undefined : (typeof raw.pushName === 'string' && raw.pushName.trim() ? raw.pushName.trim() : (participant ? this.contacts.get(participant)?.name : undefined));
+      const contact = this.findContact(jid);
+      const author = mine ? undefined : (typeof raw.pushName === 'string' && raw.pushName.trim() ? raw.pushName.trim() : (participant ? this.findContact(participant)?.name : undefined));
       const context = asRecord(asRecord(data.extendedTextMessage).contextInfo ?? asRecord(data.imageMessage).contextInfo ?? asRecord(data.videoMessage).contextInfo ?? asRecord(data.documentMessage).contextInfo ?? asRecord(data.audioMessage).contextInfo);
       const stanzaId = typeof context.stanzaId === 'string' ? context.stanzaId : undefined;
-      const quoted = stanzaId ? { id: stanzaId, text: typeof context.quotedMessage === 'object' ? messageText(context.quotedMessage) : '', ...(typeof context.participant === 'string' ? { author: this.contacts.get(context.participant)?.name ?? context.participant.split('@')[0] } : {}) } : undefined;
+      const quoted = stanzaId ? { id: stanzaId, text: typeof context.quotedMessage === 'object' ? messageText(context.quotedMessage) : '', ...(typeof context.participant === 'string' ? { author: this.findContact(context.participant)?.name ?? context.participant.split('@')[0] } : {}) } : undefined;
       const message: WhatsAppMessage = {
         id: messageId, conversationId: jid, text: messageText(content), sentAt, mine,
         ...(author ? { author } : {}),
@@ -389,7 +440,7 @@ export class WhatsAppSession {
       const authorId = typeof targetKey.participant === 'string' ? targetKey.participant : (typeof targetKey.remoteJid === 'string' ? targetKey.remoteJid : '');
       const emoji = typeof reaction.text === 'string' ? reaction.text : '';
       const reactions = (message.reactions ?? []).filter((entry) => entry.author !== authorId);
-      if (emoji) reactions.push({ emoji, author: this.contacts.get(authorId)?.name ?? authorId.split('@')[0], mine: targetKey.fromMe === true });
+      if (emoji) reactions.push({ emoji, author: this.findContact(authorId)?.name ?? authorId.split('@')[0], mine: targetKey.fromMe === true });
       this.messages.get(jid)?.set(targetId, { ...message, reactions }); changed.add(jid);
     }
     for (const jid of changed) this.emitMessages(jid);
@@ -475,6 +526,81 @@ export class WhatsAppSession {
     const keys = [...(this.messages.get(conversationId)?.values() ?? [])].filter((message) => !message.mine).map((message) => this.rawMessages.get(this.rawMessageKey(conversationId, message.id))?.key).filter((key): key is WAMessageKey => !!key);
     if (keys.length) await socket.readMessages(keys);
   }
+  /**
+   * Redemande à WhatsApp tout le carnet d'adresses, puis complète chaque contact (numéro, statut, photo).
+   * Une seule synchronisation à la fois : un second appel rejoint celle en cours.
+   */
+  async syncContacts(): Promise<ContactSyncSummary> {
+    if (this.contactSync) return this.contactSync;
+    const socket = this.requireConnectedSocket();
+    this.contactSync = this.runContactSync(socket).finally(() => { this.contactSync = undefined; });
+    return this.contactSync;
+  }
+  private requireConnectedSocket() {
+    if (this.status !== 'connected' || !this.socket) throw new Error('WhatsApp n’est pas connecté.');
+    return this.socket;
+  }
+  private assertStillConnected(socket: WhatsAppSocket) {
+    if (this.socket !== socket || this.status !== 'connected') throw new Error('La connexion WhatsApp a été interrompue pendant la synchronisation. Relancez-la une fois reconnecté.');
+  }
+  private reportSyncProgress(phase: 'addressbook' | 'details' | 'pictures', done = 0, total = 0) {
+    this.io.emit('contacts:sync-progress', { phase, done, total });
+  }
+  private async runContactSync(socket: WhatsAppSocket): Promise<ContactSyncSummary> {
+    const before = this.contactList().length;
+
+    // 1. Carnet d'adresses. WhatsApp ne renvoie que les changements récents tant qu'une version locale existe :
+    // on efface la version de la collection des contacts pour obtenir le carnet complet.
+    this.reportSyncProgress('addressbook');
+    let addressBookRefreshed = true;
+    try {
+      await socket.authState.keys.set({ 'app-state-sync-version': { critical_unblock_low: null } });
+      await socket.resyncAppState(['critical_unblock_low'], false);
+    } catch { addressBookRefreshed = false; }
+    this.assertStillConnected(socket);
+
+    // 2. Numéro des contacts connus uniquement par leur identifiant LID.
+    for (const contact of [...this.contacts.values()]) {
+      if (contact.phone || !contact.id.endsWith('@lid')) continue;
+      try {
+        const phone = phoneFromJid(await socket.signalRepository.lidMapping.getPNForLID(contact.id));
+        if (phone) { const next = { ...contact, phone }; this.contacts.set(contact.id, next); this.indexContact(next); }
+      } catch { /* correspondance LID/numéro inconnue : le contact garde son identifiant */ }
+    }
+
+    // 3. Statut « À propos », par lots.
+    const jids = [...this.contacts.keys()];
+    this.reportSyncProgress('details', 0, jids.length);
+    for (let index = 0; index < jids.length; index += STATUS_BATCH_SIZE) {
+      this.assertStillConnected(socket);
+      try {
+        const results = await socket.fetchStatus(...jids.slice(index, index + STATUS_BATCH_SIZE));
+        for (const entry of results ?? []) {
+          const status = asRecord(asRecord(entry).status).status;
+          const about = typeof status === 'string' ? status.trim() : '';
+          const contact = this.findContact(entry.id);
+          if (contact && about) this.contacts.set(contact.id, { ...contact, about });
+        }
+      } catch { /* statut masqué ou lot refusé : on continue avec les suivants */ }
+      this.reportSyncProgress('details', Math.min(index + STATUS_BATCH_SIZE, jids.length), jids.length);
+      this.scheduleEmit();
+      await sleep(300);
+    }
+
+    // 4. Photos de profil, via la file limitée en débit. Les liens de photo expirent : on les redemande tous.
+    const targets = [...this.contacts.keys()].filter(validJid);
+    for (const jid of targets) this.queuePicture(jid, true);
+    while (this.pictureQueue.length > 0 || this.pictureWorkers > 0) {
+      this.assertStillConnected(socket);
+      this.reportSyncProgress('pictures', Math.max(0, targets.length - this.pictureQueue.length - this.pictureWorkers), targets.length);
+      await sleep(400);
+    }
+
+    this.refreshChatNames(); this.emitContacts(); this.emitChats();
+    const list = this.contactList();
+    return summarizeContacts(list, Math.max(0, list.length - before), addressBookRefreshed);
+  }
+
   private requireSocket(conversationId: string) {
     if (this.status !== 'connected' || !this.socket) throw new Error('WhatsApp n’est pas connecté.');
     if (!validJid(conversationId)) throw new Error('Identifiant de conversation invalide.');
@@ -492,12 +618,12 @@ export class WhatsAppSession {
       this.qrTimer.unref(); this.setState('connecting'); this.io.emit('session:qr', { dataUrl, expiresAt });
     }
     if (update.connection === 'connecting') this.setState('connecting');
-    if (update.connection === 'open') { this.retryCount = 0; this.error = undefined; this.clearQr(); this.setState('connected'); for (const jid of new Set([...this.contacts.keys(), ...this.chats.keys()])) void this.loadProfilePicture(jid); }
+    if (update.connection === 'open') { this.retryCount = 0; this.error = undefined; this.clearQr(); this.setState('connected'); for (const jid of new Set([...this.contacts.keys(), ...this.chats.keys()])) this.queuePicture(jid); }
     if (update.connection === 'close') {
-      this.socket = undefined; this.clearQr(); const code = disconnectCode(update.lastDisconnect?.error);
+      this.socket = undefined; this.resetPictureQueue(); this.clearQr(); const code = disconnectCode(update.lastDisconnect?.error);
       if (code === DisconnectReason.loggedOut) {
         this.shouldReconnect = false; await rm(authDirectory, { recursive: true, force: true });
-        this.contacts.clear(); this.chats.clear(); this.messages.clear(); this.rawMessages.clear();
+        this.clearData();
         this.io.emit('contacts:snapshot', []); this.io.emit('chats:snapshot', []); this.io.emit('messages:clear'); this.setState('disconnected', 'La session WhatsApp a été révoquée. Relancez l’association.');
       } else if (this.shouldReconnect) this.scheduleReconnect(); else this.setState('disconnected');
     }
@@ -518,13 +644,13 @@ export class WhatsAppSession {
       catch { remoteLogoutFailed = true; }
       finally { if (logoutTimer) clearTimeout(logoutTimer); try { socket.end(undefined); } catch { /* socket déjà fermée */ } }
     }
-    await rm(authDirectory, { recursive: true, force: true }); this.contacts.clear(); this.chats.clear(); this.messages.clear(); this.rawMessages.clear();
+    await rm(authDirectory, { recursive: true, force: true }); this.clearData();
     this.io.emit('contacts:snapshot', []); this.io.emit('chats:snapshot', []); this.io.emit('messages:clear'); this.retryCount = 0;
     this.setState('disconnected', remoteLogoutFailed ? 'Session locale supprimée; vérifiez les appareils associés dans WhatsApp si le réseau était indisponible.' : undefined);
   }
   async shutdown() {
-    this.shouldReconnect = false; if (this.retryTimer) clearTimeout(this.retryTimer); if (this.qrTimer) clearTimeout(this.qrTimer);
-    this.retryTimer = undefined; this.qrTimer = undefined; const socket = this.socket; this.socket = undefined;
+    this.shouldReconnect = false; if (this.retryTimer) clearTimeout(this.retryTimer); if (this.qrTimer) clearTimeout(this.qrTimer); if (this.emitTimer) clearTimeout(this.emitTimer);
+    this.retryTimer = undefined; this.qrTimer = undefined; this.emitTimer = undefined; const socket = this.socket; this.socket = undefined;
     try { socket?.end(undefined); } catch { /* fermeture déjà en cours */ }
   }
 }
