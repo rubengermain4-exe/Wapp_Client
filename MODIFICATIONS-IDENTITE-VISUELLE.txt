@@ -1,0 +1,10 @@
+WAPP — MISE À JOUR DE L’IDENTITÉ VISUELLE
+
+- Palette principale remplacée par une identité vert émeraude / vert profond, cohérente avec le nouveau logo.
+- Fond général des pages assombri et uniformisé, sans texture cosmique ni particules.
+- Page Paramètres modernisée : navigation plus lisible, cartes retravaillées, champs et contrôles verts.
+- Ajout d’une recherche de paramètres avec raccourci Ctrl+K.
+- Remplacement du logo public et des ressources d’icônes Tauri/Windows/macOS par le visuel fourni.
+- Icône Windows et icône d’installation mises à jour via src-tauri/icons/icon.ico.
+
+Les fonctionnalités et limites existantes des paramètres sont conservées : les options non intégrées restent signalées comme indisponibles.

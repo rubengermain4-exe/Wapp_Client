@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle, Bell, Check, Languages, LockKeyhole,
-  Palette, Save, Settings2, UserRound,
+  Palette, Save, Search, Settings2, UserRound,
   RefreshCw, Download, Rocket
 } from 'lucide-react';
 import { check } from '@tauri-apps/plugin-updater';
@@ -15,6 +15,7 @@ import type { LocalPreferences } from '../../types';
 export default function SettingsPage() {
   const [settings, setSettings] = useState(getLocalPreferences);
   const [saved, setSaved] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [updateStatus, setUpdateStatus] = useState('');
   const [updateVersion, setUpdateVersion] = useState('');
   const [checking, setChecking] = useState(false);
@@ -41,6 +42,27 @@ export default function SettingsPage() {
     const timer = window.setTimeout(() => setSaved(''), 2800);
     return () => window.clearTimeout(timer);
   }, [saved]);
+
+  useEffect(() => {
+    const query = searchQuery.trim().toLocaleLowerCase('fr');
+    document.querySelectorAll<HTMLElement>('.settings-card').forEach((card) => {
+      card.hidden = Boolean(query) && !card.innerText.toLocaleLowerCase('fr').includes(query);
+    });
+    document.querySelectorAll<HTMLButtonElement>('.settings-toc button').forEach((button) => {
+      button.hidden = Boolean(query) && !button.innerText.toLocaleLowerCase('fr').includes(query);
+    });
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        document.querySelector<HTMLInputElement>('.settings-search input')?.focus();
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
 
   async function checkForUpdates() {
     if (!isTauri()) {
@@ -102,6 +124,18 @@ export default function SettingsPage() {
           : <span className="local-only-pill"><Save size={14}/> Enregistrement local</span>}
       />
 
+      <div className="settings-search">
+        <Search size={18}/>
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Rechercher un paramètre..."
+          aria-label="Rechercher un paramètre"
+        />
+        <kbd>Ctrl</kbd><kbd>K</kbd>
+      </div>
+
       <div className="settings-layout">
         <nav className="settings-toc" aria-label="Rubriques des paramètres">
           <button type="button" onClick={() => jumpTo('profil')}><UserRound size={16}/>Profil local</button>
@@ -135,10 +169,10 @@ export default function SettingsPage() {
             </div>
             <div className="theme-choices">
               <button type="button" className={`theme-choice dark-choice ${settings.theme === 'dark' ? 'chosen' : ''}`} aria-pressed={settings.theme === 'dark'} onClick={() => update({ ...settings, theme: 'dark' })}>
-                <span className="theme-swatch dark-swatch"/><span><strong>Bleu nuit</strong><small>Thème de l’application</small></span>
+                <span className="theme-swatch dark-swatch"/><span><strong>Vert profond</strong><small>Interface sombre</small></span>
               </button>
               <button type="button" className={`theme-choice light-choice ${settings.theme === 'light' ? 'chosen' : ''}`} aria-pressed={settings.theme === 'light'} onClick={() => update({ ...settings, theme: 'light' })}>
-                <span className="theme-swatch light-swatch"/><span><strong>Clair</strong><small>Contraste lumineux</small></span>
+                <span className="theme-swatch light-swatch"/><span><strong>Clair</strong><small>Interface claire</small></span>
               </button>
             </div>
           </section>
