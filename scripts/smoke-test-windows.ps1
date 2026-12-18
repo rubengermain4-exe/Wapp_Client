@@ -1,3 +1,4 @@
+```powershell
 param(
     [ValidateSet("sidecar", "release")]
     [string]$Phase = "sidecar"
@@ -81,7 +82,6 @@ if ($Phase -eq "sidecar") {
         }
         Write-Host "[OK] Sidecar /health responded with ok=true"
 
-        # Verify Socket.IO accepts Tauri Windows WebView2 origin
         $tauriResp = Invoke-WebRequest -Uri "http://127.0.0.1:3299/socket.io/?EIO=4&transport=polling" `
             -Headers @{ Origin = "http://tauri.localhost" } -UseBasicParsing -TimeoutSec 5
         if ($tauriResp.StatusCode -ne 200) {
@@ -89,7 +89,6 @@ if ($Phase -eq "sidecar") {
         }
         Write-Host "[OK] Socket.IO accepted http://tauri.localhost origin"
 
-        # Verify untrusted origin is rejected
         $rejected = $false
         try {
             Invoke-WebRequest -Uri "http://127.0.0.1:3299/socket.io/?EIO=4&transport=polling" `
@@ -107,7 +106,6 @@ if ($Phase -eq "sidecar") {
         }
         Write-Host "[OK] Untrusted origin rejected with HTTP 403"
 
-        # Verify /__shutdown rejects invalid token with HTTP 403
         $badTokenRejected = $false
         try {
             Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:3299/__shutdown" `
@@ -120,7 +118,6 @@ if ($Phase -eq "sidecar") {
         }
         Write-Host "[OK] Invalid shutdown token rejected with HTTP 403"
 
-        # Verify graceful shutdown with valid per-launch supervisor token
         $shutResp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:3299/__shutdown" `
             -Headers @{ "x-wapp-shutdown-token" = $shutdownToken } -TimeoutSec 5
         if ($shutResp.ok -ne $true) {
@@ -150,7 +147,6 @@ if ($Phase -eq "release") {
     $setupExe = Join-Path $assetsDir "WApp-Setup-x64.exe"
     $portableZip = Join-Path $assetsDir "WApp-Portable-x64.zip"
 
-    # 1. Verify the exact asset set. Tag releases also contain signed updater files.
     $entries = Get-ChildItem -LiteralPath $assetsDir -Force
     $entryNames = ($entries | Select-Object -ExpandProperty Name | Sort-Object)
     $hasUpdaterManifest = Test-Path -LiteralPath (Join-Path $assetsDir "latest.json")
@@ -159,8 +155,7 @@ if ($Phase -eq "release") {
         $expectedAssets = @(
             "WApp-Portable-x64.zip",
             "WApp-Setup-x64.exe",
-            "WApp-Setup-x64.nsis.zip",
-            "WApp-Setup-x64.nsis.zip.sig",
+            "WApp-Setup-x64.exe.sig",
             "latest.json"
         ) | Sort-Object
     } else {
@@ -175,7 +170,7 @@ if ($Phase -eq "release") {
     if ($hasUpdaterManifest) {
         $manifest = Get-Content -LiteralPath (Join-Path $assetsDir "latest.json") -Raw | ConvertFrom-Json
         $windowsUpdate = $manifest.platforms.'windows-x86_64'
-        $signatureFile = Join-Path $assetsDir "WApp-Setup-x64.nsis.zip.sig"
+        $signatureFile = Join-Path $assetsDir "WApp-Setup-x64.exe.sig"
 
         if (-not $manifest.version -or -not $windowsUpdate.signature -or -not $windowsUpdate.url) {
             throw "latest.json is missing version, Windows signature, or update URL."
@@ -183,16 +178,15 @@ if ($Phase -eq "release") {
         if (-not (Test-Path -LiteralPath $signatureFile)) {
             throw "Signed NSIS updater signature asset is missing."
         }
-        if ($windowsUpdate.url -notmatch 'WApp-Setup-x64\.nsis\.zip$') {
-            throw "latest.json does not point to the NSIS updater archive: $($windowsUpdate.url)"
+        if ($windowsUpdate.url -notmatch 'WApp-Setup-x64\.exe$') {
+            throw "latest.json does not point to the signed NSIS setup executable: $($windowsUpdate.url)"
         }
-        Write-Host "[OK] latest.json contains a signed windows-x86_64 updater archive."
+        Write-Host "[OK] latest.json contains a signed windows-x86_64 NSIS installer."
     }
 
     Assert-PeExecutable -FilePath $setupExe
     Assert-ExeHasEmbeddedIcon -FilePath $setupExe
 
-    # 2. Verify WApp-Portable-x64.zip has a completely flat structure: strictly WApp.exe + wapp-backend.exe
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [System.IO.Compression.ZipFile]::OpenRead($portableZip)
     try {
@@ -207,7 +201,6 @@ if ($Phase -eq "release") {
     $zipInfo = Get-Item -LiteralPath $portableZip
     Write-Host "[OK] WApp-Portable-x64.zip structure verified flat ($([math]::Round($zipInfo.Length / 1MB, 2)) MB): $($zipEntries -join ', ')"
 
-    # 3. Extract WApp-Portable-x64.zip into an isolated directory and smoke-test WApp.exe from there
     $extractDir = Join-Path $env:TEMP ("wapp-portable-test-" + [guid]::NewGuid().ToString("N"))
     $tempDataDir = Join-Path $env:TEMP ("wapp-data-test-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
@@ -272,3 +265,4 @@ if ($Phase -eq "release") {
     }
     exit 0
 }
+```
