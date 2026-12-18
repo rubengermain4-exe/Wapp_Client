@@ -53,6 +53,10 @@ const uploads = new Map<string, Map<string, UploadState>>();
 
 io.on('connection', (client: Socket) => {
   client.on('session:get', () => session.sendSnapshot(client));
+  client.on('storage:get', async (acknowledge?: (result: { ok: boolean; stats?: unknown; error?: string }) => void) => {
+    try { const { LocalStorage } = await import('./storage.js'); const storage = await LocalStorage.open(); const stats = await storage.stats(); storage.close(); acknowledge?.({ ok: true, stats }); }
+    catch (error) { acknowledge?.({ ok: false, error: error instanceof Error ? error.message : 'Stockage indisponible.' }); }
+  });
   client.on('chats:get', () => session.sendSnapshot(client));
   client.on('messages:get', (conversationId: unknown) => { if (typeof conversationId === 'string') session.sendMessages(client, conversationId); });
   client.on('message:send', async (payload: unknown, acknowledge?: Ack) => {

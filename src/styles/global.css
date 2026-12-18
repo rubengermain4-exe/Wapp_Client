@@ -249,10 +249,3 @@ body{background:var(--bg)!important}
 :root[data-theme="light"] .contact-sync-status{background:#f6f9fc}
 :root[data-theme="light"] .contact-sync-warning{color:#9a6b0a}
 @media(max-width:650px){.contact-sync-actions{flex-direction:column;align-items:stretch}}
-
-/* WApp local storage manager */
-.storage-overview{padding:14px 15px;border:1px solid rgba(65,190,117,.2);border-radius:12px;background:rgba(12,65,37,.2)}
-.storage-overview-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.storage-overview-top strong{font:750 21px Manrope;color:#74e3a4}.storage-overview-top span,.storage-overview small{font-size:9px;color:var(--subtle)}
-.storage-meter{height:8px;margin:12px 0 8px;overflow:hidden;border-radius:99px;background:rgba(130,160,145,.16)}.storage-meter i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#159b59,#65dfa0);transition:width .25s}
-.storage-breakdown{display:grid;gap:0;margin-top:12px}.storage-breakdown>div{display:flex;justify-content:space-between;gap:12px;padding:10px 2px;border-bottom:1px solid rgba(94,158,117,.1);font-size:9px}.storage-breakdown span{color:var(--subtle)}.storage-breakdown strong{font-variant-numeric:tabular-nums}
-.storage-path{display:flex;flex-direction:column;gap:6px;margin-top:13px;padding:11px;border-radius:9px;background:rgba(0,0,0,.13)}.storage-path small{font-size:8px;color:var(--subtle)}.storage-path code{font-size:8px;overflow-wrap:anywhere;color:#83d9a5}.storage-security-note{display:flex;gap:9px;margin-top:14px;padding:11px 12px;border:1px solid rgba(216,169,73,.18);border-radius:9px;background:rgba(111,78,20,.1);color:#c9a75f;font-size:8px;line-height:1.6}.storage-security-note svg{flex:none}.update-button.secondary{border-color:rgba(115,153,130,.22);background:rgba(80,110,90,.1);color:var(--text)}

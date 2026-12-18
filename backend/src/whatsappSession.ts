@@ -4,6 +4,7 @@ import makeWASocket, { DisconnectReason, WAMessageStatus, useMultiFileAuthState,
 import QRCode from 'qrcode';
 import type { Server, Socket } from 'socket.io';
 import { authDirectory, prepareAuthDirectory } from './paths.js';
+import { LocalStorage } from './storage.js';
 import { dedupeContacts, isContactJid, mergeContact, phoneFromJid, summarizeContacts, type ContactSyncSummary, type StoredContact, type WhatsAppContact } from './contacts.js';
 
 export type { ContactSyncSummary, WhatsAppContact } from './contacts.js';
@@ -142,6 +143,10 @@ export class WhatsAppSession {
   private emitTimer: NodeJS.Timeout | undefined;
   private contactSync: Promise<ContactSyncSummary> | undefined;
   private addressBookResync: Promise<void> | undefined;
+  private readonly storagePromise = LocalStorage.open();
+  private readonly mediaQueue: Array<{ key: string; message: WAMessage }> = [];
+  private readonly mediaQueued = new Set<string>();
+  private mediaWorkers = 0;
 
   constructor(private readonly io: Server) {}
 
@@ -183,6 +188,18 @@ export class WhatsAppSession {
   }
 
   async restoreIfPresent() {
+    try {
+      const storage = await this.storagePromise;
+      for (const item of storage.load<StoredContact>('contacts')) { this.contacts.set(item.id, item.value); this.indexContact(item.value); }
+      for (const item of storage.load<WhatsAppConversation>('chats')) this.chats.set(item.id, item.value);
+      for (const item of storage.load<WhatsAppMessage>('messages')) {
+        let bucket = this.messages.get(item.value.conversationId); if (!bucket) { bucket = new Map(); this.messages.set(item.value.conversationId, bucket); }
+        bucket.set(item.value.id, item.value);
+        while (bucket.size > MAX_MESSAGES_PER_CHAT) bucket.delete(bucket.keys().next().value as string);
+      }
+      this.refreshChatNames(); this.emitContacts(); this.emitChats();
+      for (const jid of this.messages.keys()) this.emitMessages(jid);
+    } catch (error) { console.error('[WApp storage] Restore failed:', error); }
     try { await access(join(authDirectory, 'creds.json')); await this.start(); }
     catch { /* Première exécution : aucune session locale. */ }
   }
@@ -326,6 +343,7 @@ export class WhatsAppSession {
       const normalized = key === raw.id ? raw : { ...raw, id: key, ...(raw.id.endsWith('@lid') ? { lid: raw.id } : { phoneNumber: raw.id }) };
       const next = mergeContact(this.contacts.get(key), normalized);
       this.contacts.set(key, next); this.indexContact(next);
+      void this.storagePromise.then((storage) => storage.save('contacts', key, next)).catch((error) => console.error('[WApp storage] Contact save failed:', error));
       if (!next.avatarUrl || raw.imgUrl === 'changed') this.queuePicture(key, raw.imgUrl === 'changed');
       changed = true;
     }
@@ -347,8 +365,10 @@ export class WhatsAppSession {
       const nameCandidate = [raw.name, contact?.name, previous?.name].find((value) => typeof value === 'string' && value.trim());
       const unread = typeof raw.unreadCount === 'number' ? raw.unreadCount : previous?.unread ?? 0;
       const chatTimestamp = raw.conversationTimestamp !== undefined ? timestamp(raw.conversationTimestamp) : previous?.timestamp ?? 0;
-      this.chats.set(raw.id, { id: raw.id, name: typeof nameCandidate === 'string' ? nameCandidate : (isGroup ? 'Groupe WhatsApp' : raw.id.split('@')[0]), isGroup, unread, timestamp: chatTimestamp, ...(previous?.presence ? { presence: previous.presence } : {}), ...(previous?.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}), ...(previous?.lastMessage ? { lastMessage: previous.lastMessage } : {}) });
-      this.queuePicture(raw.id);
+      const nextChat: WhatsAppConversation = { id: raw.id, name: typeof nameCandidate === 'string' ? nameCandidate : (isGroup ? 'Groupe WhatsApp' : raw.id.split('@')[0]), isGroup, unread, timestamp: chatTimestamp, ...(previous?.presence ? { presence: previous.presence } : {}), ...(previous?.avatarUrl ? { avatarUrl: previous.avatarUrl } : {}), ...(previous?.lastMessage ? { lastMessage: previous.lastMessage } : {}) };
+      const chatId = raw.id; this.chats.set(chatId, nextChat);
+      void this.storagePromise.then((storage) => storage.save('chats', chatId, nextChat)).catch((error) => console.error('[WApp storage] Chat save failed:', error));
+      this.queuePicture(chatId);
     }
     this.emitChats();
   }
@@ -361,7 +381,8 @@ export class WhatsAppSession {
       if (typeof raw.unreadCount === 'number') next.unread = raw.unreadCount;
       if (raw.conversationTimestamp !== undefined) next.timestamp = timestamp(raw.conversationTimestamp);
       if (typeof raw.name === 'string' && raw.name.trim()) next.name = raw.name.trim();
-      this.chats.set(raw.id, next);
+      const chatId = raw.id; this.chats.set(chatId, next);
+      void this.storagePromise.then((storage) => storage.save('chats', chatId, next)).catch((error) => console.error('[WApp storage] Chat update failed:', error));
     }
     this.emitChats();
   }
@@ -394,15 +415,43 @@ export class WhatsAppSession {
       };
       let chatMessages = this.messages.get(jid); if (!chatMessages) { chatMessages = new Map(); this.messages.set(jid, chatMessages); }
       chatMessages.set(messageId, message); this.rawMessages.set(this.rawMessageKey(jid, messageId), item as WAMessage);
+      void this.storagePromise.then((storage) => storage.save('messages', this.rawMessageKey(jid, messageId), message)).catch((error) => console.error('[WApp storage] Message save failed:', error));
+      if (!mine && message.attachment) this.queueAutoMedia(this.rawMessageKey(jid, messageId), item as WAMessage);
       while (chatMessages.size > MAX_MESSAGES_PER_CHAT) {
         const oldest = chatMessages.keys().next().value as string; chatMessages.delete(oldest); this.rawMessages.delete(this.rawMessageKey(jid, oldest));
       }
       const previous = this.chats.get(jid); const isGroup = jid.endsWith('@g.us');
-      this.chats.set(jid, { id: jid, name: previous?.name ?? contact?.name ?? (isGroup ? 'Groupe WhatsApp' : jid.split('@')[0]), isGroup, unread: previous?.unread ?? 0, timestamp: Math.max(previous?.timestamp ?? 0, sentAt), ...(previous?.presence ? { presence: previous.presence } : {}), lastMessage: message });
+      const nextChat: WhatsAppConversation = { id: jid, name: previous?.name ?? contact?.name ?? (isGroup ? 'Groupe WhatsApp' : jid.split('@')[0]), isGroup, unread: previous?.unread ?? 0, timestamp: Math.max(previous?.timestamp ?? 0, sentAt), ...(previous?.presence ? { presence: previous.presence } : {}), lastMessage: message };
+      this.chats.set(jid, nextChat);
+      void this.storagePromise.then((storage) => storage.save('chats', jid, nextChat)).catch((error) => console.error('[WApp storage] Chat save failed:', error));
       changed.add(jid);
     }
     if (changed.size) { this.emitChats(); for (const jid of changed) this.emitMessages(jid); }
   }
+  private queueAutoMedia(key: string, message: WAMessage) {
+    if (this.mediaQueued.has(key)) return;
+    this.mediaQueued.add(key); this.mediaQueue.push({ key, message }); this.pumpAutoMedia();
+  }
+  private pumpAutoMedia() {
+    while (this.socket && this.mediaWorkers < 2 && this.mediaQueue.length) {
+      const task = this.mediaQueue.shift()!; this.mediaWorkers += 1;
+      void (async () => {
+        try {
+          const storage = await this.storagePromise;
+          if (await storage.getMedia(task.key)) return;
+          const socket = this.socket; if (!socket) return;
+          const attachment = messageAttachment(task.message.message, task.message.key.id ?? 'media');
+          if (!attachment || attachment.size > MAX_MEDIA_SIZE) return;
+          const buffer = await socket.downloadMediaMessage(task.message, 'buffer', {});
+          if (this.socket !== socket || buffer.byteLength > MAX_MEDIA_SIZE) return;
+          await storage.saveMedia(task.key, attachment.name, attachment.mimeType, buffer);
+          this.io.emit('media:downloaded', { conversationId: task.message.key.remoteJid, messageId: task.message.key.id });
+        } catch (error) { console.warn('[WApp storage] Automatic media download failed:', error instanceof Error ? error.message : error); }
+        finally { this.mediaQueued.delete(task.key); this.mediaWorkers -= 1; this.pumpAutoMedia(); }
+      })();
+    }
+  }
+
   private updateMessages(items: unknown) {
     if (!Array.isArray(items)) return;
     const changed = new Set<string>();
@@ -414,6 +463,7 @@ export class WhatsAppSession {
       const deleted = !!asRecord(update.message).protocolMessage;
       this.messages.get(key.remoteJid)?.set(key.id, { ...previous, ...(status && previous.mine ? { status } : {}), ...(deleted ? { deleted: true, text: 'Ce message a été supprimé.', attachment: undefined } : {}) });
       if (deleted) this.rawMessages.delete(this.rawMessageKey(key.remoteJid, key.id));
+      const updated = this.messages.get(key.remoteJid)?.get(key.id); if (updated) this.persistMessage(key.remoteJid, key.id, updated);
       changed.add(key.remoteJid);
     }
     for (const jid of changed) this.emitMessages(jid);
@@ -425,9 +475,9 @@ export class WhatsAppSession {
       const raw = asRecord(item); const key = asRecord(raw.key); const receipt = asRecord(raw.receipt);
       if (typeof key.remoteJid !== 'string' || typeof key.id !== 'string') continue;
       const previous = this.messages.get(key.remoteJid)?.get(key.id); if (!previous?.mine) continue;
-      const nextStatus = receipt.readTimestamp || receipt.playedTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
+      const nextStatus: WhatsAppMessage['status'] = receipt.readTimestamp || receipt.playedTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : undefined;
       if (!nextStatus || (previous.status === 'read' && nextStatus === 'delivered')) continue;
-      this.messages.get(key.remoteJid)?.set(key.id, { ...previous, status: nextStatus }); changed.add(key.remoteJid);
+      const updated = { ...previous, status: nextStatus }; this.messages.get(key.remoteJid)?.set(key.id, updated); this.persistMessage(key.remoteJid, key.id, updated); changed.add(key.remoteJid);
     }
     for (const jid of changed) this.emitMessages(jid);
   }
@@ -443,14 +493,18 @@ export class WhatsAppSession {
       const emoji = typeof reaction.text === 'string' ? reaction.text : '';
       const reactions = (message.reactions ?? []).filter((entry) => entry.author !== authorId);
       if (emoji) reactions.push({ emoji, author: this.findContact(authorId)?.name ?? authorId.split('@')[0], mine: targetKey.fromMe === true });
-      this.messages.get(jid)?.set(targetId, { ...message, reactions }); changed.add(jid);
+      const updated = { ...message, reactions }; this.messages.get(jid)?.set(targetId, updated); this.persistMessage(jid, targetId, updated); changed.add(jid);
     }
     for (const jid of changed) this.emitMessages(jid);
+  }
+  private persistMessage(jid: string, id: string, message: WhatsAppMessage) {
+    void this.storagePromise.then((storage) => storage.save('messages', this.rawMessageKey(jid, id), message)).catch((error) => console.error('[WApp storage] Message update failed:', error));
   }
   private deleteByKey(jid: string, id: string) {
     const message = this.messages.get(jid)?.get(id); if (!message) return;
     this.rawMessages.delete(this.rawMessageKey(jid, id));
-    this.messages.get(jid)?.set(id, { ...message, text: 'Ce message a été supprimé.', attachment: undefined, deleted: true });
+    const updated = { ...message, text: 'Ce message a été supprimé.', attachment: undefined, deleted: true };
+    this.messages.get(jid)?.set(id, updated); this.persistMessage(jid, id, updated);
     this.emitMessages(jid);
   }
   private deleteRemoteMessages(item: unknown) {
@@ -488,12 +542,15 @@ export class WhatsAppSession {
     if (sent) this.upsertMessages([sent]);
   }
   async getMedia(conversationId: string, messageId: string) {
+    const stored = await (await this.storagePromise).getMedia(this.rawMessageKey(conversationId, messageId));
+    if (stored) return stored;
     const socket = this.requireSocket(conversationId);
     const message = this.rawMessages.get(this.rawMessageKey(conversationId, messageId));
     if (!message || !messageAttachment(message.message, messageId)) throw new Error('Le média n’est plus disponible dans la mémoire de la session.');
     const buffer = await socket.downloadMediaMessage(message, 'buffer', {});
     if (buffer.byteLength > MAX_MEDIA_SIZE) throw new Error('Ce média dépasse la limite de téléchargement locale de 15 Mo.');
     const attachment = messageAttachment(message.message, messageId)!;
+    await (await this.storagePromise).saveMedia(this.rawMessageKey(conversationId, messageId), attachment.name, attachment.mimeType, buffer);
     return { data: buffer, name: attachment.name, mimeType: attachment.mimeType };
   }
   async reply(conversationId: string, messageId: string, text: string) { return this.sendText(conversationId, text, messageId); }
