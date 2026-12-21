@@ -14,3 +14,20 @@ src-tauri/gen/
 src-tauri/binaries/wapp-backend*
 release-assets/
 dist-windows-portable/
+# Rust / Tauri
+src-tauri/target/
+target/
+
+# Node
+node_modules/
+# Rust / Tauri
+**/target/
+**/target
+src-tauri - Copie/
+
+# Node
+node_modules/
+
+# Build
+dist/
+build/

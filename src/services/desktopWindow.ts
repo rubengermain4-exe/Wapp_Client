@@ -5,8 +5,8 @@ import type { LocalPreferences } from '../types';
 export type AppTheme = LocalPreferences['theme'];
 
 export const THEME_WINDOW_COLORS: Record<AppTheme, { hex: string; rgba: { r: number; g: number; b: number; a: number } }> = {
-  dark: { hex: '#07152b', rgba: { r: 7, g: 21, b: 43, a: 255 } },
-  light: { hex: '#f1f5fa', rgba: { r: 241, g: 245, b: 250, a: 255 } },
+  dark: { hex: '#0a0d0c', rgba: { r: 10, g: 13, b: 12, a: 255 } },
+  light: { hex: '#f5f6f8', rgba: { r: 245, g: 246, b: 248, a: 255 } },
 };
 
 export function isDesktopRuntime(): boolean {

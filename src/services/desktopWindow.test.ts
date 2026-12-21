@@ -7,8 +7,8 @@ describe('desktopWindow', () => {
   });
 
   it('defines matching dark and light palette entries', () => {
-    expect(THEME_WINDOW_COLORS.dark.hex).toBe('#07152b');
-    expect(THEME_WINDOW_COLORS.light.hex).toBe('#f1f5fa');
+    expect(THEME_WINDOW_COLORS.dark.hex).toBe('#0a0d0c');
+    expect(THEME_WINDOW_COLORS.light.hex).toBe('#f5f6f8');
   });
 
   it('syncs dark and light themes without throwing outside Tauri', async () => {

@@ -1,1 +1,1 @@
-.settings-toc button{width:100%;display:flex;align-items:center;gap:9px;padding:9px 8px;border:0;border-radius:8px;background:transparent;text-align:left;color:#8aa2b9;font-size:9px}.settings-toc button:hover,.settings-toc button:focus{background:rgba(24,113,171,.13);color:#c7e8f8}:root[data-theme="light"] .settings-toc button{color:#62798f}:root[data-theme="light"] .settings-toc button:hover{color:#1d537b}
+/* Styles des rubriques Paramètres désormais intégrés dans global.css */
