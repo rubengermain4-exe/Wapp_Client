@@ -29,8 +29,8 @@ function decrypt<T>(blob: Uint8Array, key: Buffer): T {
 }
 function protectWindowsKey(key: Buffer, decryptMode = false): Buffer {
   const script = decryptMode
-    ? "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))"
-    : "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))";
+    ? "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))"
+    : "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))";
   const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input: key.toString('base64'), encoding: 'utf8', windowsHide: true });
   return Buffer.from(output.trim(), 'base64');
 }
