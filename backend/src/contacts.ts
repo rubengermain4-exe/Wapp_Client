@@ -58,7 +58,9 @@ export function mergeContact(previous: StoredContact | undefined, raw: Record<st
   const saved = !!savedName || previous?.saved === true;
   const name = savedName
     ?? (previous?.saved ? previous.name : undefined)
-    ?? pushName ?? verifiedName ?? previous?.name ?? (phone || 'Contact sans nom');
+    ?? pushName ?? verifiedName
+    ?? (previous?.name && previous.name !== 'Contact sans nom' ? previous.name : undefined)
+    ?? (phone || 'Contact sans nom');
   const imgUrl = typeof raw.imgUrl === 'string' && /^https?:\/\//.test(raw.imgUrl) ? raw.imgUrl : undefined;
   const avatarUrl = imgUrl ?? previous?.avatarUrl;
   const about = text(raw.status) ?? previous?.about;

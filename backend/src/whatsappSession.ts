@@ -352,9 +352,38 @@ export class WhatsAppSession {
   private updateContacts(items: unknown) { this.upsertContacts(items); }
   private refreshChatNames() {
     for (const [id, chat] of this.chats) {
+      const name = this.chatName(id);
       const contact = this.findContact(id);
-      if (contact && chat.name !== contact.name && (contact.saved || contact.pushName)) this.chats.set(id, { ...chat, name: contact.name });
+      if (name && chat.name !== name && (contact?.saved || contact?.pushName || chat.name === id.split('@')[0])) this.chats.set(id, { ...chat, name });
     }
+  }
+  /** Nom enregistré, sinon pseudo, sinon numéro : la fiche « numéro » et la fiche LID désignent la même personne. */
+  private chatName(jid: string): string | undefined {
+    const direct = this.findContact(jid);
+    if (!direct) return undefined;
+    const byPhone = direct.phone ? this.contacts.get(`${direct.phone}@s.whatsapp.net`) : undefined;
+    const name = [byPhone, direct].find((contact) => contact?.saved)?.name ?? direct.name;
+    return name === 'Contact sans nom' ? undefined : name;
+  }
+  /** Retient le pseudo et le numéro portés par un message, sans réécrire une fiche inchangée. */
+  private learnSender(jid: string, key: Record<string, unknown>, pushName: unknown) {
+    if (!isContactJid(jid)) return;
+    const notify = key.fromMe !== true && typeof pushName === 'string' ? pushName.trim() : '';
+    const phone = phoneFromJid(key.remoteJidAlt);
+    const known = this.findContact(jid);
+    if ((notify && known?.pushName !== notify) || (phone && !known?.phone)) {
+      this.upsertContacts([{ id: jid, ...(notify ? { notify } : {}), ...(phone ? { phoneNumber: `${phone}@s.whatsapp.net` } : {}) }]);
+    }
+    void this.resolveLid(jid);
+  }
+  /** Un LID (@lid) est un identifiant interne : on demande à Baileys le numéro correspondant. */
+  private async resolveLid(jid: string) {
+    const socket = this.socket;
+    if (!socket || !jid.endsWith('@lid') || this.findContact(jid)?.phone) return;
+    try {
+      const phone = phoneFromJid(await socket.signalRepository.lidMapping.getPNForLID(jid));
+      if (phone && this.socket === socket) this.upsertContacts([{ id: jid, phoneNumber: `${phone}@s.whatsapp.net` }]);
+    } catch { /* Correspondance inconnue : on garde l'affichage actuel. */ }
   }
   private upsertChats(items: unknown) {
     if (!Array.isArray(items)) return;
@@ -369,8 +398,9 @@ export class WhatsAppSession {
       const chatId = raw.id; this.chats.set(chatId, nextChat);
       void this.storagePromise.then((storage) => storage.save('chats', chatId, nextChat)).catch((error) => console.error('[WApp storage] Chat save failed:', error));
       this.queuePicture(chatId);
+      void this.resolveLid(chatId);
     }
-    this.emitChats();
+    this.refreshChatNames(); this.emitChats();
   }
   private updateChats(items: unknown) {
     if (!Array.isArray(items)) return;
@@ -400,6 +430,7 @@ export class WhatsAppSession {
       if (protocol.key) { const target = asRecord(protocol.key); if (typeof target.id === 'string') this.deleteByKey(typeof target.remoteJid === 'string' ? target.remoteJid : jid, target.id); continue; }
       const sentAt = timestamp(raw.messageTimestamp); const mine = key.fromMe === true;
       const participant = typeof key.participant === 'string' ? key.participant : '';
+      this.learnSender(jid, key, raw.pushName);
       const contact = this.findContact(jid);
       const author = mine ? undefined : (typeof raw.pushName === 'string' && raw.pushName.trim() ? raw.pushName.trim() : (participant ? this.findContact(participant)?.name : undefined));
       const context = asRecord(asRecord(data.extendedTextMessage).contextInfo ?? asRecord(data.imageMessage).contextInfo ?? asRecord(data.videoMessage).contextInfo ?? asRecord(data.documentMessage).contextInfo ?? asRecord(data.audioMessage).contextInfo);
@@ -421,7 +452,7 @@ export class WhatsAppSession {
         const oldest = chatMessages.keys().next().value as string; chatMessages.delete(oldest); this.rawMessages.delete(this.rawMessageKey(jid, oldest));
       }
       const previous = this.chats.get(jid); const isGroup = jid.endsWith('@g.us');
-      const nextChat: WhatsAppConversation = { id: jid, name: previous?.name ?? contact?.name ?? (isGroup ? 'Groupe WhatsApp' : jid.split('@')[0]), isGroup, unread: previous?.unread ?? 0, timestamp: Math.max(previous?.timestamp ?? 0, sentAt), ...(previous?.presence ? { presence: previous.presence } : {}), lastMessage: message };
+      const nextChat: WhatsAppConversation = { id: jid, name: this.chatName(jid) ?? previous?.name ?? contact?.name ?? (isGroup ? 'Groupe WhatsApp' : jid.split('@')[0]), isGroup, unread: previous?.unread ?? 0, timestamp: Math.max(previous?.timestamp ?? 0, sentAt), ...(previous?.presence ? { presence: previous.presence } : {}), lastMessage: message };
       this.chats.set(jid, nextChat);
       void this.storagePromise.then((storage) => storage.save('chats', jid, nextChat)).catch((error) => console.error('[WApp storage] Chat save failed:', error));
       changed.add(jid);
